@@ -1,20 +1,15 @@
 # Jenkins와 Harbor 배포
 
-대상은 shsm0520/P-XDV의 main이다. 기존 ottercopy와 분리해 프로젝트 pxdv, 경로 /opt/docker/pxdv, 루프백 포트 8085를 사용한다. 실제 포트와 인증서, Harbor 권한은 현장에서 확인한다. Jenkinsfile에는 자격 증명 ID와 내부 주소가 있으므로 공개 포크에 반영하기 전 공개 범위를 검토한다.
+대상은 shsm0520/P-XDV의 main이다. 기존 ottercopy와 분리해 프로젝트 pxdv, 경로 /opt/docker/pxdv, 모든 IPv4 인터페이스 0.0.0.0:8085를 사용한다. 실제 포트와 인증서, Harbor 권한은 현장에서 확인한다. Jenkinsfile에는 자격 증명 ID와 내부 주소가 있으므로 공개 포크에 반영하기 전 공개 범위를 검토한다.
 
 ## 1. Web VM 최초 준비
 
-192.168.0.10에서 nicona로 실행한다. 기존 비밀번호를 덮어쓰지 않는다. 로그인에는 Harbor의 읽기 전용 계정을 권장한다.
+192.168.0.10에서 nicona로 실행한다. 최초 배포 시 Jenkins가 OpenSSL로 .env를 생성한다. 기존 .env는 유지하며 pxdv_pgdata 또는 기존 배포 파일이 있는데 .env가 없으면 복구를 위해 중단한다. 로그인에는 Harbor의 읽기 전용 계정을 권장한다.
 
 ```bash
 sudo install -d -m 750 -o nicona -g "$(id -gn)" /opt/docker/pxdv
 cd /opt/docker/pxdv
-umask 077
-if [ ! -e .env ]; then
-    secret=$(openssl rand -hex 32) && printf 'PXDV_DB_PASSWORD=%s\n' "$secret" > .env
-    unset secret
-fi
-test -s .env && chmod 600 .env
+command -v openssl
 docker login reg.yangdongi.com
 docker compose version
 docker info --format '{{.ServerVersion}}'
@@ -38,13 +33,9 @@ ss -ltn 'sport = :8085'
 ```bash
 cd /opt/docker/pxdv
 docker compose -p pxdv ps
-curl -fsS http://127.0.0.1:8085/api/healthz
+curl -fsS http://192.168.0.10:8085/api/healthz
 ```
 
-다른 PC에서 확인하려면 다음 터널을 유지한 채 http://127.0.0.1:8085 를 연다.
+NPG에서 공개 도메인의 HTTPS를 설정하고 HTTP 192.168.0.10:8085로 전달한다. ForwardAuth는 사용하지 않는다. WAN에 8085를 직접 포워딩하지 않는다. Jenkins는 APP_BIND에 0.0.0.0을 적용하고 CI는 루프백에서 테스트한다. 로컬 Compose 기본 설정은 변경하지 않는다.
 
-```bash
-ssh -L 8085:127.0.0.1:8085 nicona@192.168.0.10
-```
-
-기동이나 HTTP 검사 실패 시 직전 compose.yaml로 서비스를 다시 시작한다. 최초 배포 실패 시 서비스만 중지하고 DB 볼륨은 남긴다. 성공한 배포의 직전 파일은 compose.previous.yaml에 보관한다. 이미지 복구는 DB 데이터 변경을 되돌리지 않는다. SSH 단절 등으로 작업이 중간에 종료되면 VM에서 compose.yaml의 태그와 실행 상태를 대조한다. 인증 없는 연구용 UI이므로 외부 공개 전 접근 제어를 구성한다.
+기동이나 HTTP 검사 실패 시 직전 compose.yaml로 서비스를 다시 시작한다. 최초 배포 실패 시 서비스만 중지하고 DB 볼륨은 남긴다. 성공한 배포의 직전 파일은 compose.previous.yaml에 보관한다. 이미지 복구는 DB 데이터 변경을 되돌리지 않는다. SSH 단절 등으로 작업이 중간에 종료되면 VM에서 compose.yaml의 태그와 실행 상태를 대조한다. 공개 모드에서는 누구나 CSV를 등록하고 등록된 데이터와 분석 결과를 조회할 수 있다. 공개 가능한 데이터만 사용한다.

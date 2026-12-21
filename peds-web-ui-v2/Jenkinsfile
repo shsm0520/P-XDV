@@ -15,6 +15,7 @@ pipeline {
         DEPLOY_DIR = '/opt/docker/pxdv'
         DEPLOY_SSH_KEY = '/home/nicona/.ssh/jenkins_dep_key'
         APP_PORT = '8085'
+        APP_BIND = '0.0.0.0'
     }
     stages {
         stage('Checkout') {
@@ -24,6 +25,7 @@ pipeline {
                     def revision = sh(script: 'git rev-parse --short=12 HEAD', returnStdout: true).trim()
                     env.IMAGE_TAG = "${env.BUILD_NUMBER}-${revision}"
                     env.IMAGE_PREFIX = "${env.HARBOR_REGISTRY}/${env.HARBOR_PROJECT}/pxdv"
+                    echo "P-XDV automatic deployment: ${env.IMAGE_TAG} (frontend, backend, worker, dedicated db)"
                 }
             }
         }
@@ -35,17 +37,35 @@ test -r "$DEPLOY_SSH_KEY"
 target="$DEPLOY_USER@$DEPLOY_HOST"
 opts=(-i "$DEPLOY_SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10)
 ssh "${opts[@]}" "$target" bash -s -- "$DEPLOY_DIR" "$APP_PORT" <<'REMOTE'
-set -eu
+set -euo pipefail
+umask 077
+mkdir -p "$1"
 cd "$1"
 test -w .
-test -r .env
-grep -q '^PXDV_DB_PASSWORD=.' .env
 command -v curl
 command -v flock
+command -v ss
 docker compose version
 docker info --format '{{.ServerVersion}}'
+exec 9>.deploy.lock
+flock -n 9
+if [[ ! -e .env ]]; then
+    volumes=$(docker volume ls --format '{{.Name}}')
+    if [[ -f compose.yaml ]] || grep -Fxq pxdv_pgdata <<< "$volumes"; then
+        echo "Existing P-XDV installation: restore /opt/docker/pxdv/.env before deploying." >&2
+        exit 1
+    fi
+    secret=$(openssl rand -hex 32)
+    [[ ${#secret} -eq 64 ]]
+    (set -C; echo "PXDV_DB_PASSWORD=$secret" > .env)
+    unset secret
+fi
+if ! grep -q '^PXDV_DB_PASSWORD=.' .env; then
+    echo "Missing PXDV_DB_PASSWORD in P-XDV .env" >&2
+    exit 1
+fi
 listeners=$(ss -H -ltn "sport = :$2")
-if [[ -n "$listeners" ]] && ! docker ps --filter label=com.docker.compose.project=pxdv --filter label=com.docker.compose.service=frontend --format '{{.Ports}}' | grep -F "127.0.0.1:$2->80/tcp" >/dev/null; then
+if [[ -n "$listeners" ]] && ! docker ps --filter label=com.docker.compose.project=pxdv --filter label=com.docker.compose.service=frontend --format '{{.Ports}}' | grep -F -e "127.0.0.1:$2->80/tcp" -e "0.0.0.0:$2->80/tcp" >/dev/null; then
     echo "Port $2 already in use on deployment host" >&2
     exit 1
 fi
@@ -97,8 +117,12 @@ trap 'rm -f "$file"' EXIT
 python3 - "$file" <<'PY'
 import os, pathlib, sys
 text = pathlib.Path('compose.prod.yaml').read_text()
-for key in ('IMAGE_PREFIX', 'IMAGE_TAG', 'APP_PORT'):
-    token = '${' + key + (':-8085}' if key == 'APP_PORT' else ':?}')
+for key, token in {
+    'IMAGE_PREFIX': '${IMAGE_PREFIX:?}',
+    'IMAGE_TAG': '${IMAGE_TAG:?}',
+    'APP_PORT': '${APP_PORT:-8085}',
+    'APP_BIND': '${APP_BIND:-0.0.0.0}',
+}.items():
     assert token in text
     text = text.replace(token, os.environ[key])
 pathlib.Path(sys.argv[1]).write_text(text)
@@ -124,6 +148,7 @@ start() {
 }
 verify() {
     local url="http://127.0.0.1:$1"
+    dc "$candidate" exec -T db psql -X -U pxdv -d aqi -v ON_ERROR_STOP=1 -c 'SELECT 1 FROM owned, shared LIMIT 0' >/dev/null &&
     curl -fsS --max-time 10 "$url/api/healthz" >/dev/null &&
     curl -fsS --max-time 10 "$url/" | grep -F 'id="generateIGbutton"' >/dev/null &&
     curl -fsS --max-time 10 "$url/api/schemas" | grep -F '"owned"' >/dev/null
