@@ -1,0 +1,13 @@
+**
+!configure.ac
+!Makefile.am
+!src/
+!include/
+!test/
+!javatest/
+!doc/
+!packaging/
+!LICENSE.md
+!README
+**/Makefile
+**/Makefile.in

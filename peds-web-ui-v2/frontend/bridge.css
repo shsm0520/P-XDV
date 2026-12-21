@@ -1,0 +1,10 @@
+#myChart1 { max-height: 360px; overflow: auto; }
+#myChart1 div { display: grid; grid-template-columns: 28% 1fr 65px; align-items: center; gap: 12px; padding: 4px; overflow-wrap: anywhere; }
+#myChart1 i { background: #007bff; height: 15px; }
+#attributeCheckboxes { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+#attributeCheckboxes label { display: inline-flex; align-items: center; }
+#attributeCheckboxes input { width: auto; }
+#tableContainer, #displayInputTable, #displayexplQuery { overflow-x: auto; }
+#displayexplQuery td:last-child { min-width: 360px; }
+[role=status] { color: #833d0b; }
+#tableSchema table { margin-bottom: 12px; }
