@@ -1,0 +1,54 @@
+name: pxdv
+x-db-client: &client
+  PGHOST: db
+  PGUSER: pxdv
+  PGDATABASE: aqi
+  PGPASSWORD: ${PXDV_DB_PASSWORD:?Set PXDV_DB_PASSWORD in .env}
+x-ready: &ready
+  interval: 5s
+  timeout: 4s
+  retries: 15
+  start_period: 10s
+services:
+  db:
+    image: ${IMAGE_PREFIX:?}-db:${IMAGE_TAG:?}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: pxdv
+      POSTGRES_USER: pxdv
+      POSTGRES_PASSWORD: ${PXDV_DB_PASSWORD:?}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      <<: *ready
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "pxdv", "-d", "aqi"]
+  worker:
+    image: ${IMAGE_PREFIX:?}-worker:${IMAGE_TAG:?}
+    restart: unless-stopped
+    environment: *client
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck: &python
+      <<: *ready
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+  backend:
+    image: ${IMAGE_PREFIX:?}-backend:${IMAGE_TAG:?}
+    restart: unless-stopped
+    environment: *client
+    depends_on:
+      worker:
+        condition: service_healthy
+    healthcheck: *python
+  frontend:
+    image: ${IMAGE_PREFIX:?}-frontend:${IMAGE_TAG:?}
+    restart: unless-stopped
+    ports: ["127.0.0.1:${APP_PORT:-8085}:80"]
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      <<: *ready
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/api/healthz"]
+volumes:
+  pgdata:

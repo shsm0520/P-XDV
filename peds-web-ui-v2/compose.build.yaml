@@ -1,0 +1,14 @@
+# Build only, layered on compose.yaml to reuse the engine build context.
+services:
+  frontend:
+    image: ${IMAGE_PREFIX:?}-frontend:${IMAGE_TAG:?}
+    build: ./frontend
+  backend:
+    image: ${IMAGE_PREFIX:?}-backend:${IMAGE_TAG:?}
+  worker:
+    image: ${IMAGE_PREFIX:?}-worker:${IMAGE_TAG:?}
+  db:
+    image: ${IMAGE_PREFIX:?}-db:${IMAGE_TAG:?}
+    build:
+      context: docker
+      dockerfile: db.Dockerfile

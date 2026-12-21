@@ -1,5 +1,7 @@
 # P-XDV Web V2
 
+[Jenkins · Harbor · Web VM 배포 가이드](docs/12-jenkins.md)
+
 **설계 초안 · 2026-12-17** · [기준 엔진](../src/provenance_rewriter/ig_rewrites/ig_main.c) f882bc5
 
 같은 조건의 분석을 한 번 실행하고, 저장한 결과에서 필요한 행과 집계만 가져온다. 첫 검증 과제는 반올림 전 가격 결과를 저장해 일반 조회와 패턴 설명이 공유할 수 있는지 확인하는 것이다.

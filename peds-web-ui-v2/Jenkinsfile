@@ -1,0 +1,151 @@
+pipeline {
+    agent { label 'agents' }
+    options {
+        skipDefaultCheckout(true)
+        disableConcurrentBuilds()
+        timeout(time: 35, unit: 'MINUTES')
+    }
+    environment {
+        GIT_REPO = 'https://github.com/shsm0520/P-XDV.git'
+        HARBOR_REGISTRY = 'reg.yangdongi.com'
+        HARBOR_PROJECT = 'library'
+        HARBOR_CREDENTIAL = '60d226ab-f18d-4f27-aae1-0b3d8ea8cf94'
+        DEPLOY_HOST = '192.168.0.10'
+        DEPLOY_USER = 'nicona'
+        DEPLOY_DIR = '/opt/docker/pxdv'
+        DEPLOY_SSH_KEY = '/home/nicona/.ssh/jenkins_dep_key'
+        APP_PORT = '8085'
+    }
+    stages {
+        stage('Checkout') {
+            steps {
+                git branch: 'main', credentialsId: 'github', url: env.GIT_REPO
+                script {
+                    def revision = sh(script: 'git rev-parse --short=12 HEAD', returnStdout: true).trim()
+                    env.IMAGE_TAG = "${env.BUILD_NUMBER}-${revision}"
+                    env.IMAGE_PREFIX = "${env.HARBOR_REGISTRY}/${env.HARBOR_PROJECT}/pxdv"
+                }
+            }
+        }
+        stage('Check Web VM') {
+            steps {
+                dir('peds-web-ui-v2') { sh '''#!/bin/bash
+set -euo pipefail
+test -r "$DEPLOY_SSH_KEY"
+target="$DEPLOY_USER@$DEPLOY_HOST"
+opts=(-i "$DEPLOY_SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10)
+ssh "${opts[@]}" "$target" bash -s -- "$DEPLOY_DIR" "$APP_PORT" <<'REMOTE'
+set -eu
+cd "$1"
+test -w .
+test -r .env
+grep -q '^PXDV_DB_PASSWORD=.' .env
+command -v curl
+command -v flock
+docker compose version
+docker info --format '{{.ServerVersion}}'
+listeners=$(ss -H -ltn "sport = :$2")
+if [[ -n "$listeners" ]] && ! docker ps --filter label=com.docker.compose.project=pxdv --filter label=com.docker.compose.service=frontend --format '{{.Ports}}' | grep -F "127.0.0.1:$2->80/tcp" >/dev/null; then
+    echo "Port $2 already in use on deployment host" >&2
+    exit 1
+fi
+REMOTE
+''' }
+            }
+        }
+        stage('Build') {
+            steps {
+                dir('peds-web-ui-v2') {
+                    sh 'docker compose -p pxdv-build -f compose.yaml -f compose.build.yaml build frontend backend worker db'
+                }
+            }
+        }
+        stage('AQI integration test') {
+            steps {
+                dir('peds-web-ui-v2') { sh 'bash ci/check.sh' }
+            }
+        }
+        stage('Push to Harbor') {
+            steps {
+                withCredentials([usernamePassword(credentialsId: env.HARBOR_CREDENTIAL,
+                    usernameVariable: 'HARBOR_USER', passwordVariable: 'HARBOR_PASSWORD')]) {
+                    sh '''
+                        set +x
+                        set -eu
+                        DOCKER_CONFIG="$(mktemp -d)"
+                        export DOCKER_CONFIG
+                        trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+                        printf '%s' "$HARBOR_PASSWORD" | docker login "$HARBOR_REGISTRY" --username "$HARBOR_USER" --password-stdin
+                        for service in frontend backend worker db; do
+                            docker push "$IMAGE_PREFIX-$service:$IMAGE_TAG"
+                        done
+                    '''
+                }
+            }
+        }
+        stage('Deploy to Web VM') {
+            steps {
+                dir('peds-web-ui-v2') { sh '''#!/bin/bash
+set -euo pipefail
+test -r "$DEPLOY_SSH_KEY"
+target="$DEPLOY_USER@$DEPLOY_HOST"
+opts=(-i "$DEPLOY_SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10)
+[[ $IMAGE_TAG =~ ^[0-9]+-[a-f0-9]+$ && $APP_PORT =~ ^[0-9]+$ ]]
+# Pin the release without reading or copying the VM password.
+file=$(mktemp)
+trap 'rm -f "$file"' EXIT
+python3 - "$file" <<'PY'
+import os, pathlib, sys
+text = pathlib.Path('compose.prod.yaml').read_text()
+for key in ('IMAGE_PREFIX', 'IMAGE_TAG', 'APP_PORT'):
+    token = '${' + key + (':-8085}' if key == 'APP_PORT' else ':?}')
+    assert token in text
+    text = text.replace(token, os.environ[key])
+pathlib.Path(sys.argv[1]).write_text(text)
+PY
+scp "${opts[@]}" "$file" "$target:$DEPLOY_DIR/compose.$IMAGE_TAG.yaml"
+ssh "${opts[@]}" "$target" bash -s -- "$DEPLOY_DIR" "$IMAGE_TAG" "$APP_PORT" <<'REMOTE'
+#!/bin/bash
+# Executed over SSH in the deployment account. Never delete the persistent DB.
+set -euo pipefail
+cd "$1"
+candidate="compose.$2.yaml"
+exec 9>.deploy.lock
+flock -n 9
+dc() {
+    local config=$1
+    shift
+    docker compose -p pxdv --env-file .env -f "$config" "$@"
+}
+dc "$candidate" config --quiet
+dc "$candidate" pull
+start() {
+    dc "$1" up -d --no-build --pull never --wait --wait-timeout 150
+}
+verify() {
+    local url="http://127.0.0.1:$1"
+    curl -fsS --max-time 10 "$url/api/healthz" >/dev/null &&
+    curl -fsS --max-time 10 "$url/" | grep -F 'id="generateIGbutton"' >/dev/null &&
+    curl -fsS --max-time 10 "$url/api/schemas" | grep -F '"owned"' >/dev/null
+}
+if start "$candidate" && verify "$3"; then
+    if test -f compose.yaml; then cp compose.yaml compose.previous.yaml; fi
+    mv "$candidate" compose.yaml
+    dc compose.yaml ps
+else
+    echo "Deployment failed" >&2
+    dc "$candidate" ps || true
+    if test -f compose.yaml; then
+        echo "Restoring previous images, keeping current data" >&2
+        start compose.yaml
+    else
+        dc "$candidate" down
+    fi
+    exit 1
+fi
+REMOTE
+''' }
+            }
+        }
+    }
+}

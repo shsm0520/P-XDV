@@ -15,6 +15,18 @@ from typing import Literal
 
 app = FastAPI()
 worker = FastAPI()
+
+
+@app.get("/healthz")
+@worker.get("/healthz")
+def health():
+    if os.path.isdir("/opt/gprom") and not os.access("/opt/gprom/bin/gprom", os.X_OK):
+        raise HTTPException(503, "Missing engine")
+    with psycopg.connect(connect_timeout=2) as db:
+        db.execute("SELECT 1 FROM owned, shared LIMIT 0")
+    return {"status": "ok"}
+
+
 name = r"[a-z][a-z0-9_]{0,47}"
 field = rf"(?:{name}\.)?{name}"
 equal = rf"{field}\s*=\s*{field}"
