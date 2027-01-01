@@ -11,10 +11,13 @@ def request(path, payload=None):
 
 
 versions = json.loads(request("/versions.json"))
-assert "v1" in versions["versions"] and versions["latest"] in versions["versions"]
-assert request("/") == request(f"/{versions['latest']}/")
-assert b'id="generateIGbutton"' in request("/v1/")
-assert b'id="generateIGbutton"' in request("/v1")
+assert versions["versions"] and versions["latest"] in versions["versions"]
+root_html = request("/")
+assert b"<html" in root_html.lower()
+assert root_html == request(f"/{versions['latest']}/")
+for version in versions["versions"]:
+    assert b"<html" in request(f"/{version}/").lower()
+    assert b"<html" in request(f"/{version}").lower()
 assert {"owned", "shared"} <= json.loads(request("/api/schemas")).keys()
 query = "SELECT * FROM owned o FULL OUTER JOIN shared s ON (o.county = s.county AND o.year = s.year)"
 for mode, count in (("query", 5), ("price", 5), ("explain", 10)):

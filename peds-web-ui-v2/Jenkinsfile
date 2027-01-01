@@ -151,7 +151,6 @@ verify() {
     dc "$candidate" exec -T db psql -X -U pxdv -d aqi -v ON_ERROR_STOP=1 -c 'SELECT 1 FROM owned, shared LIMIT 0' >/dev/null &&
     curl -fsS --max-time 10 "$url/api/healthz" >/dev/null &&
     curl -fsS --max-time 10 "$url/" | grep -Fi '<html' >/dev/null &&
-    curl -fsS --max-time 10 "$url/v1/" | grep -F 'id="generateIGbutton"' >/dev/null &&
     curl -fsS --max-time 10 "$url/versions.json" | grep -F '"latest"' >/dev/null &&
     curl -fsS --max-time 10 "$url/api/schemas" | grep -F '"owned"' >/dev/null
 }

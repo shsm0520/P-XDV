@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="P-XDV Version 2 placeholder reserved for the paper-aligned pricing UI.">
+  <title>P-XDV · v2 (준비 중)</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <main class="placeholder-shell">
+    <div class="card">
+      <p class="eyebrow">P-XDV · Version 2</p>
+      <h1>가격 변경사항 UI 준비 중</h1>
+      <p class="lead">
+        이 경로(<code>/v2/</code>)는 논문의 가격 기준 변경사항을 반영할 UI를 위해 예약된 플레이스홀더입니다.
+      </p>
+
+      <div class="links" id="versionLinks">
+        <a class="btn primary" href="/v3/">최신 버전 (v3 탭 워크벤치) 열기</a>
+        <a class="btn" href="/v1/">이전 버전 (v1 레거시) 열기</a>
+      </div>
+
+      <p class="meta" id="versionMeta">버전 목록 확인 중…</p>
+    </div>
+  </main>
+
+  <script>
+    fetch('/versions.json')
+      .then(r => r.ok ? r.json() : null)
+      .then(data => {
+        if (!data) return;
+        const meta = document.getElementById('versionMeta');
+        meta.textContent = '현재 최신 루트(/): ' + data.latest + ' · 사용 가능 버전: ' + data.versions.join(', ');
+      })
+      .catch(() => {
+        document.getElementById('versionMeta').textContent = '버전 경로: /v1/, /v2/, /v3/';
+      });
+  </script>
+</body>
+</html>
