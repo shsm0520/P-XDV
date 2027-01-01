@@ -10,7 +10,7 @@
 
 이 폴더에서 `docker compose up -d --build`를 실행하고 [로컬 화면](http://127.0.0.1:3000)을 연다. 신뢰하는 단일 사용자의 로컬 데모를 가정한다. 종료는 `docker compose down`이다.
 
-기존 HTML과 CSS를 복사한 frontend가 Nginx에서 동작한다. backend는 FastAPI로 스키마와 CSV 등록을 처리하고 worker가 GProM의 출력 SQL을 PostgreSQL에서 실행한다. engine은 빌드와 개별 검사에만 사용한다.
+기존 HTML과 CSS를 복사한 frontend가 Nginx에서 동작한다. UI 버전은 `frontend/versions/v1/`, `v2/`, ... 형태로 관리하며, 컨테이너 시작 시 `index.html`이 있는 가장 큰 숫자 버전이 자동으로 `/`에 직접 서빙된다. 각 버전은 `/v1/`, `/v2/` 등으로도 직접 접근할 수 있고 `/versions.json`에서 최신 버전과 전체 목록을 확인할 수 있다. 새 버전을 추가할 때는 내부 정적 에셋은 상대 경로(`./...`), 백엔드 호출은 `/api/...`를 사용한다. backend는 FastAPI로 스키마와 CSV 등록을 처리하고 worker가 GProM의 출력 SQL을 PostgreSQL에서 실행한다. engine은 빌드와 개별 검사에만 사용한다.
 
 - 기본 AQI 쿼리로 Execute SQL Query, Valuate Data, Generate Explanation을 각각 실행한다. 결과는 최대 100행, K는 1~50이다. 지원 문법은 단순 SELECT와 등호 조건의 JOIN 한 개다.
 - UTF-8 CSV는 최대 5 MB, 24열, 1만 행이다. 소문자 영문으로 시작하는 식별자에 역할별 _owned 또는 _shared가 붙는다. 정수와 문자열만 추론하며 기존 테이블은 덮어쓰지 않는다.

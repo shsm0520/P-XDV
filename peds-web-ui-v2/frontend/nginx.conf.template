@@ -1,0 +1,33 @@
+server {
+    listen 80;
+    absolute_redirect off;
+    client_max_body_size 5m;
+
+    location ^~ /api/ {
+        proxy_pass http://backend:8000/;
+        proxy_read_timeout 75s;
+    }
+
+    location = /versions.json {
+        alias /etc/nginx/versions.json;
+        default_type application/json;
+        add_header Cache-Control "no-store";
+    }
+
+    location ~ ^/(v[1-9][0-9]*)$ {
+        if (-f /usr/share/nginx/html/$1/index.html) {
+            return 302 /$1/;
+        }
+        return 404;
+    }
+
+    location ~ ^/v[1-9][0-9]*/ {
+        root /usr/share/nginx/html;
+        add_header Cache-Control "no-cache";
+    }
+
+    location / {
+        root /usr/share/nginx/html/__LATEST_VERSION__;
+        add_header Cache-Control "no-cache";
+    }
+}
