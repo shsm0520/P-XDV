@@ -245,7 +245,7 @@ def run(job: Job):
         if job.mode == "query" and seller_tables:
             seller_oids = {
                 r[0] for r in db.execute(
-                    "SELECT oid FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relname = ANY(%s)",
+                    "SELECT oid FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relname::text = ANY(%s)",
                     (seller_tables,),
                 )
             }
@@ -270,7 +270,11 @@ def run(job: Job):
                 cur.execute(query)
                 rows = cur.fetchmany(101)
                 columns = [c.name for c in cur.description]
-                col_table_oids = [c.table_oid or 0 for c in cur.description]
+                pgres = cur.pgresult
+                col_table_oids = [
+                    (pgres.ftable(i) or 0) if pgres is not None else 0
+                    for i in range(len(columns))
+                ]
                 clean_rows, redacted_cols = redact_result(
                     job.mode, columns, rows[:100], col_table_oids,
                     seller_oids, left_table, right_table, q_origins,
