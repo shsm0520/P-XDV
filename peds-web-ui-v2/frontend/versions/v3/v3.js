@@ -35,8 +35,28 @@ const PROVIDERS = {
   }
 };
 
-function isTokenOptional(provider) {
-  return Boolean((PROVIDERS[provider] || PROVIDERS.custom).tokenOptional);
+function isLocalHostUrl(url) {
+  return /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?(\/|$)/i.test(String(url || '').trim());
+}
+
+function isTokenOptional(provider, baseUrl = '') {
+  return Boolean((PROVIDERS[provider] || PROVIDERS.custom).tokenOptional) || isLocalHostUrl(baseUrl);
+}
+
+function normalizeOpenAiModelsUrl(baseUrl, provider) {
+  const clean = String(baseUrl || '').trim().replace(/\/+$/, '');
+  if (/\/chat\/completions$/i.test(clean)) return clean.replace(/\/chat\/completions$/i, '/models');
+  if (/\/models$/i.test(clean)) return clean;
+  if (/\/v1$/i.test(clean)) return `${clean}/models`;
+  return provider === 'local' ? `${clean}/v1/models` : `${clean}/models`;
+}
+
+function normalizeOpenAiChatUrl(baseUrl, provider) {
+  const clean = String(baseUrl || '').trim().replace(/\/+$/, '');
+  if (/\/chat\/completions$/i.test(clean)) return clean;
+  if (/\/v1$/i.test(clean)) return `${clean}/chat/completions`;
+  if (provider === 'local' && !/\/v1\//i.test(clean)) return `${clean}/v1/chat/completions`;
+  return clean;
 }
 
 const I18N = {
@@ -551,13 +571,24 @@ function renderPresets() {
   }
 }
 
+function syncLocalPresetActive() {
+  const current = ($('aiBaseUrl').value || '').trim().replace(/\/+$/, '');
+  document.querySelectorAll('[data-local-url]').forEach(btn => {
+    const target = (btn.dataset.localUrl || '').trim().replace(/\/+$/, '');
+    const active = Boolean(current) && current === target;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+}
+
 function syncProviderFormUi(providerKey) {
   const key = PROVIDERS[providerKey] ? providerKey : 'openai';
-  const optional = isTokenOptional(key);
+  const optional = isTokenOptional(key, $('aiBaseUrl').value);
   $('localEndpointPresets').hidden = key !== 'local';
   $('tokenOptionalBadge').hidden = !optional;
   $('aiToken').placeholder = optional ? t('tokenOptionalPlaceholder') : t('tokenPlaceholder');
   $('providerHint').textContent = dict().providerHints[key] || dict().providerHints.custom;
+  syncLocalPresetActive();
 }
 
 function applyLanguage(lang, persist = true) {
@@ -663,7 +694,7 @@ function isAiConfigured() {
   const model = (state.aiConfig.model || '').trim();
   if (!model) return false;
   if (state.token && state.token.trim()) return true;
-  return isTokenOptional(state.aiConfig.provider) && Boolean((state.aiConfig.baseUrl || '').trim());
+  return isTokenOptional(state.aiConfig.provider, state.aiConfig.baseUrl) && Boolean((state.aiConfig.baseUrl || '').trim());
 }
 
 function isAiEnabled() {
@@ -695,7 +726,7 @@ function activateTab(tabId, updateHash = true) {
 
   if (tabId === 'setup') {
     if (!state.healthChecked) checkHealth();
-    if ((state.token || isTokenOptional(state.aiConfig.provider)) && !state.modelsAutoFetched) {
+    if ((state.token || isTokenOptional(state.aiConfig.provider, state.aiConfig.baseUrl)) && !state.modelsAutoFetched) {
       state.modelsAutoFetched = true;
       fetchProviderModels(true);
     }
@@ -801,7 +832,7 @@ async function fetchProviderModels(silent = false) {
   const statusNode = $('modelFetchStatus');
   const btn = $('fetchModelsBtn');
 
-  if (!token && !isTokenOptional(provider)) {
+  if (!token && !isTokenOptional(provider, baseUrl)) {
     if (!silent) setStatus(statusNode, t('errTokenRequiredForModels'), 'err');
     return;
   }
@@ -847,9 +878,7 @@ async function fetchProviderModels(silent = false) {
         .filter(m => m.id);
     } else {
       // OpenAI, Local API (Ollama / LM Studio / vLLM), and OpenAI-compatible custom endpoints
-      const modelsUrl = /\/chat\/completions$/.test(baseUrl)
-        ? baseUrl.replace(/\/chat\/completions$/, '/models')
-        : (/\/models$/.test(baseUrl) ? baseUrl : `${baseUrl}/models`);
+      const modelsUrl = normalizeOpenAiModelsUrl(baseUrl, provider);
       const headers = token ? { Authorization: `Bearer ${token}` } : {};
       const res = await fetch(modelsUrl, { headers, signal: controller.signal });
       const data = await res.json().catch(() => ({}));
@@ -956,7 +985,7 @@ function syncTokenAndAiVisibility() {
   if (hasToken) {
     badge.textContent = state.aiConfig.persistToken ? t('tokenSavedLocal') : t('tokenSavedSession');
     badge.className = 'badge ok';
-  } else if (configured && isTokenOptional(state.aiConfig.provider)) {
+  } else if (configured && isTokenOptional(state.aiConfig.provider, state.aiConfig.baseUrl)) {
     badge.textContent = t('tokenSavedLocalApi');
     badge.className = 'badge ok';
   } else {
@@ -986,11 +1015,18 @@ $('aiProvider').addEventListener('change', e => {
 
 document.querySelectorAll('[data-local-url]').forEach(btn => {
   btn.addEventListener('click', () => {
+    $('aiProvider').value = 'local';
     $('aiBaseUrl').value = btn.dataset.localUrl;
+    $('aiModel').value = '';
     state.fetchedModels = [];
+    syncProviderFormUi('local');
     setStatus($('modelFetchStatus'), '');
     renderModelSelect('');
   });
+});
+
+$('aiBaseUrl').addEventListener('input', () => {
+  syncProviderFormUi($('aiProvider').value);
 });
 
 $('toggleTokenVisibilityBtn').addEventListener('click', () => {
@@ -1007,7 +1043,7 @@ $('aiSettingsForm').addEventListener('submit', e => {
   const nextToken = $('aiToken').value.trim();
   const nextBaseUrl = $('aiBaseUrl').value.trim() || preset.baseUrl;
   const chosenModel = getSelectedModelValue();
-  const needsModel = Boolean(nextToken || (isTokenOptional(provider) && nextBaseUrl));
+  const needsModel = Boolean(nextToken || (isTokenOptional(provider, nextBaseUrl) && nextBaseUrl));
   if (needsModel && !chosenModel) {
     setStatus($('setupSaveStatus'), t('errModelRequired'), 'err');
     return;
@@ -1931,7 +1967,7 @@ function showAiOutput(text, meta, isCode) {
 async function callLlm(systemPrompt, userPrompt, history = []) {
   const { provider, model, baseUrl } = state.aiConfig;
   const token = state.token.trim();
-  if (!token && !isTokenOptional(provider)) throw new Error(t('errTokenRequiredForModels'));
+  if (!token && !isTokenOptional(provider, baseUrl)) throw new Error(t('errTokenRequiredForModels'));
   if (!model) throw new Error(t('errModelRequired'));
 
   const cleanHistory = (Array.isArray(history) ? history : [])
@@ -1983,7 +2019,10 @@ async function callLlm(systemPrompt, userPrompt, history = []) {
     return data.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('\n').trim() || '';
   }
 
-  const endpoint = baseUrl || (PROVIDERS[provider] || PROVIDERS.openai).baseUrl;
+  const endpoint = normalizeOpenAiChatUrl(
+    baseUrl || (PROVIDERS[provider] || PROVIDERS.openai).baseUrl,
+    provider
+  );
   const headers = { 'Content-Type': 'application/json' };
   if (token) headers.Authorization = `Bearer ${token}`;
 

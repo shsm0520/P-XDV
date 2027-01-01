@@ -30,6 +30,10 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 html, body {
   margin: 0;
   padding: 0;
@@ -1128,6 +1132,12 @@ table.data-table tbody tr.active-pattern td:first-child {
   background: var(--primary-soft);
   color: var(--primary);
   border-color: #bfd7f0;
+}
+
+.preset-chip.active {
+  background: var(--primary);
+  color: #ffffff;
+  border-color: var(--primary);
 }
 
 .context-disclosure {
