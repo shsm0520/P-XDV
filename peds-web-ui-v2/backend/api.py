@@ -35,7 +35,6 @@ grammar = re.compile(
     rf"(?:\s+(?:(?:full|left|right)(?:\s+outer)?\s+|inner\s+)?join\s+({name})"
     rf"(?:\s+(?:as\s+)?({name}))?\s+on\s*\(?\s*{equal}(?:\s+and\s+{equal})*\s*\)?)?", re.I | re.ASCII)
 
-REDACTED = "[REDACTED]"
 POSTED_PRICE_COLS = {"price", "base_price", "posted_price", "ps", "p_s", "b_price"}
 SAFE_METRIC_COLS = {
     "total_ig", "total_price", "p_s", "p", "imp", "cov", "info", "hm",
@@ -84,28 +83,32 @@ def select_origins(select_clause, left_table, left_alias, right_table, right_ali
 
 
 def sanitize_explanation_text(text: str, left_is_seller: bool) -> str:
-    text = re.sub(r"(The sharers [A-Za-z0-9_]+ value is )[^.]+(\.)", rf"\1{REDACTED}\2", text)
+    text = re.sub(r"The sharers [A-Za-z0-9_]+ value is [^.]+\.\s*", "", text)
     if left_is_seller:
-        text = re.sub(r"(The owners [A-Za-z0-9_]+ value is )[^.]+(\.)", rf"\1{REDACTED}\2", text)
-    text = re.sub(r"(The integrated output [A-Za-z0-9_]+ changed from the owners value [^.]+? to )[^.]+(\.)", rf"\1{REDACTED}\2", text)
-    text = re.sub(r"(The integrated output [A-Za-z0-9_]+ is )[^.]+(\.)", rf"\1{REDACTED}\2", text)
-    return text
+        text = re.sub(r"The owners [A-Za-z0-9_]+ value is [^.]+\.\s*", "", text)
+    text = re.sub(
+        r"(The integrated output [A-Za-z0-9_]+ changed from the owners value [^.]+?) to [^.]+(\.)",
+        r"\1\2",
+        text,
+    )
+    text = re.sub(r"The integrated output [A-Za-z0-9_]+ is [^.]+\.\s*", "", text)
+    return re.sub(r"\s{2,}", " ", text).strip()
 
 
-def redact_result(mode, columns, rows, col_table_oids, seller_oids, left_table, right_table, q_origins):
+def filter_seller_data(mode, columns, rows, col_table_oids, seller_oids, left_table, right_table, q_origins):
     left_seller = is_seller_table(left_table)
     right_seller = is_seller_table(right_table)
     if not (left_seller or right_seller):
-        return [list(r) for r in rows], []
+        return list(columns), [list(r) for r in rows], []
 
-    redacted_idx = set()
+    drop_idx = set()
     if mode == "query":
         for i, col in enumerate(columns):
             if col.lower() in POSTED_PRICE_COLS:
                 continue
             oid = col_table_oids[i] if i < len(col_table_oids) else 0
             if oid in seller_oids or (oid == 0 and i < len(q_origins) and q_origins[i] == "seller"):
-                redacted_idx.add(i)
+                drop_idx.add(i)
     else:
         for i, col in enumerate(columns):
             low = col.lower()
@@ -113,16 +116,16 @@ def redact_result(mode, columns, rows, col_table_oids, seller_oids, left_table, 
                 continue
             stripped = low.removeprefix("index_").removeprefix("i_")
             if low.startswith(("provw_", "prov_w_")):
-                redacted_idx.add(i)
+                drop_idx.add(i)
             elif stripped.startswith("a_"):
                 if left_seller:
-                    redacted_idx.add(i)
+                    drop_idx.add(i)
             elif stripped.startswith("b_"):
                 if right_seller:
-                    redacted_idx.add(i)
+                    drop_idx.add(i)
             else:
-                # Integrated Q-output columns can expose seller values or seller-only rows.
-                redacted_idx.add(i)
+                # Drop integrated Q-output columns so seller values and seller-only rows are never exposed.
+                drop_idx.add(i)
 
     buyer_prefix = "b_" if left_seller and not right_seller else "a_"
     buyer_attr_indices = {}
@@ -131,26 +134,29 @@ def redact_result(mode, columns, rows, col_table_oids, seller_oids, left_table, 
         if stripped.startswith(buyer_prefix):
             buyer_attr_indices[stripped[len(buyer_prefix):]] = i
 
+    keep_idx = [i for i in range(len(columns)) if i not in drop_idx]
+    kept_columns = [columns[i] for i in keep_idx]
+    hidden_columns = [columns[i] for i in sorted(drop_idx)]
+
     expl_idx = next((i for i, c in enumerate(columns) if c.lower() == "explanation"), None)
     clean_rows = []
     for row in rows:
-        vals = list(row)
-        for i in redacted_idx:
-            if mode == "explain" and vals[i] == "*":
-                continue
-            vals[i] = REDACTED
-        if mode == "explain" and expl_idx is not None and isinstance(vals[expl_idx], str):
-            text = sanitize_explanation_text(vals[expl_idx], left_seller)
-            for attr_name, b_idx in buyer_attr_indices.items():
-                if row[b_idx] is None:
-                    text = re.sub(
-                        rf"(The join attribute {re.escape(attr_name)} is )[^.]+(\.)",
-                        rf"\1{REDACTED}\2",
-                        text,
-                    )
-            vals[expl_idx] = text
-        clean_rows.append(vals)
-    return clean_rows, sorted(redacted_idx)
+        out_row = []
+        for i in keep_idx:
+            val = row[i]
+            if mode == "explain" and i == expl_idx and isinstance(val, str):
+                val = sanitize_explanation_text(val, left_seller)
+                for attr_name, b_idx in buyer_attr_indices.items():
+                    if row[b_idx] is None:
+                        val = re.sub(
+                            rf"The join attribute {re.escape(attr_name)} is [^.]+\.\s*",
+                            "",
+                            val,
+                        )
+                val = re.sub(r"\s{2,}", " ", val).strip()
+            out_row.append(val)
+        clean_rows.append(out_row)
+    return kept_columns, clean_rows, hidden_columns
 
 
 class Job(BaseModel):
@@ -275,11 +281,16 @@ def run(job: Job):
                     (pgres.ftable(i) or 0) if pgres is not None else 0
                     for i in range(len(columns))
                 ]
-                clean_rows, redacted_cols = redact_result(
+                kept_columns, clean_rows, hidden_cols = filter_seller_data(
                     job.mode, columns, rows[:100], col_table_oids,
                     seller_oids, left_table, right_table, q_origins,
                 )
-                return {"columns": columns, "rows": clean_rows, "redacted_columns": redacted_cols,
+                if job.mode == "query" and not kept_columns and hidden_cols:
+                    raise HTTPException(
+                        400,
+                        "Raw seller tables cannot be previewed directly. Join with an owned table or run valuation.",
+                    )
+                return {"columns": kept_columns, "rows": clean_rows, "hidden_columns": hidden_cols,
                         "truncated": len(rows) > 100, "warning": warning}
         except psycopg.Error as e:
             raise HTTPException(400, e.diag.message_primary or "Query failed.")

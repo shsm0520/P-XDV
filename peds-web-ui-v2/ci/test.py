@@ -23,15 +23,14 @@ query = "SELECT * FROM owned o FULL OUTER JOIN shared s ON (o.county = s.county 
 for mode, count in (("query", 5), ("price", 5), ("explain", 10)):
     result = json.loads(request("/api/run", {"mode": mode, "query": query, "k": 10}))
     rows = result["rows"]
-    redacted = result.get("redacted_columns", [])
+    columns = [name.lower() for name in result["columns"]]
+    hidden = result.get("hidden_columns", [])
     assert len(rows) == count and not result["truncated"], mode
-    assert redacted, f"Expected seller columns to be redacted in {mode}"
-    for row in rows:
-        for idx in redacted:
-            assert row[idx] == "[REDACTED]" or (mode == "explain" and row[idx] == "*"), (mode, idx, row[idx])
+    assert hidden, f"Expected seller columns to be hidden in {mode}"
+    assert "gdays" not in columns and not any(c.startswith(("b_", "provw_", "prov_w_")) for c in columns), (mode, columns)
+    assert all("[REDACTED]" not in str(cell) for row in rows for cell in row), mode
     if mode == "price":
-        columns = [name.lower() for name in result["columns"]]
         assert sum(float(row[columns.index("total_price")]) for row in rows) == 425
         assert sum(int(row[columns.index("total_ig")]) for row in rows) == 59
-    print(mode, count, "redacted:", len(redacted), "engine diagnostic:", result["warning"])
+    print(mode, count, "hidden:", len(hidden), "engine diagnostic:", result["warning"])
 

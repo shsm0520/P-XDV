@@ -174,12 +174,9 @@
       <article id="sqlResultCard" class="surface" hidden>
         <div class="surface-head">
           <h3 data-i18n="sqlResultTitle">SQL Query Result</h3>
-          <div class="panel-actions">
-            <button id="toggleSqlRedactedBtn" type="button" class="btn xs subtle" hidden></button>
-            <span id="sqlResultMeta" class="badge neutral"></span>
-          </div>
+          <span id="sqlResultMeta" class="badge neutral"></span>
         </div>
-        <div id="sqlPrivacyBox" class="privacy-banner" hidden data-i18n="sellerRedactedBanner"></div>
+        <div id="sqlPrivacyBox" class="privacy-banner" hidden data-i18n="sellerHiddenBanner"></div>
         <div id="sqlWarningBox" class="warning-banner" hidden></div>
         <div id="sqlTableWrap" class="table-wrap"></div>
       </article>
@@ -191,13 +188,12 @@
             <p class="sub-note" data-i18n="valTableNote">Check or uncheck rows to update the Selected Price total in real time.</p>
           </div>
           <div class="table-tools">
-            <button id="toggleValRedactedBtn" type="button" class="btn xs subtle" hidden></button>
             <input id="valuationFilterInput" type="search" data-i18n-placeholder="filterPlaceholder" placeholder="Filter rows…" aria-label="Filter result rows">
             <button id="selectAllRowsBtn" type="button" class="btn subtle" data-i18n="btnSelectAll">Select All</button>
             <button id="clearSelectedRowsBtn" type="button" class="btn ghost" data-i18n="btnClearSelection">Clear</button>
           </div>
         </div>
-        <div id="valuationPrivacyBox" class="privacy-banner" hidden data-i18n="sellerRedactedBanner"></div>
+        <div id="valuationPrivacyBox" class="privacy-banner" hidden data-i18n="sellerHiddenBanner"></div>
         <div id="valuationWarningBox" class="warning-banner" hidden></div>
         <div id="valuationTableWrap" class="table-wrap"></div>
 
@@ -253,12 +249,9 @@
       <article id="explainResultCard" class="surface" hidden>
         <div class="surface-head">
           <h3 data-i18n="explResultTitle">Generated Pattern Explanations</h3>
-          <div class="panel-actions">
-            <button id="toggleExplainRedactedBtn" type="button" class="btn xs subtle" hidden></button>
-            <span id="explainResultMeta" class="badge neutral"></span>
-          </div>
+          <span id="explainResultMeta" class="badge neutral"></span>
         </div>
-        <div id="explainPrivacyBox" class="privacy-banner" hidden data-i18n="sellerRedactedBanner"></div>
+        <div id="explainPrivacyBox" class="privacy-banner" hidden data-i18n="sellerHiddenBanner"></div>
         <div id="explainWarningBox" class="warning-banner" hidden></div>
         <div id="explainTableWrap" class="table-wrap"></div>
       </article>
