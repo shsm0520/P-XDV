@@ -352,8 +352,10 @@ textarea:focus {
   gap: 8px;
 }
 
-.token-input-group input {
+.token-input-group input,
+.token-input-group select {
   flex: 1;
+  min-width: 0;
 }
 
 .option-list {

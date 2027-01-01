@@ -359,26 +359,14 @@
           </div>
 
           <form id="aiSettingsForm" class="form-stack" autocomplete="off">
-            <div class="field-row">
-              <div class="field">
-                <label for="aiProvider" data-i18n="labelProvider">AI Provider</label>
-                <select id="aiProvider">
-                  <option value="openai">OpenAI</option>
-                  <option value="anthropic">Anthropic (Claude)</option>
-                  <option value="gemini">Google Gemini</option>
-                  <option value="custom" data-i18n="providerCustom">OpenAI-Compatible Custom</option>
-                </select>
-              </div>
-              <div class="field">
-                <label for="aiModel" data-i18n="labelModel">Model</label>
-                <input id="aiModel" type="text" placeholder="gpt-4o-mini" spellcheck="false">
-              </div>
-            </div>
-
             <div class="field">
-              <label for="aiBaseUrl" data-i18n="labelBaseUrl">API Endpoint URL</label>
-              <input id="aiBaseUrl" type="url" placeholder="https://api.openai.com/v1/chat/completions" spellcheck="false">
-              <span class="field-hint" id="providerHint"></span>
+              <label for="aiProvider" data-i18n="labelProvider">AI Provider</label>
+              <select id="aiProvider">
+                <option value="openai">OpenAI</option>
+                <option value="anthropic">Anthropic (Claude)</option>
+                <option value="gemini">Google Gemini</option>
+                <option value="custom" data-i18n="providerCustom">OpenAI-Compatible Custom</option>
+              </select>
             </div>
 
             <div class="field">
@@ -387,6 +375,22 @@
                 <input id="aiToken" type="password" data-i18n-placeholder="tokenPlaceholder" placeholder="Enter sk-... or provider API key" autocomplete="new-password" spellcheck="false">
                 <button id="toggleTokenVisibilityBtn" type="button" class="btn ghost" data-i18n="btnShow">Show</button>
               </div>
+            </div>
+
+            <div class="field">
+              <label for="aiModelSelect" data-i18n="labelModel">Model</label>
+              <div class="token-input-group">
+                <select id="aiModelSelect" aria-label="Model list"></select>
+                <button id="fetchModelsBtn" type="button" class="btn subtle" data-i18n="btnFetchModels">Fetch Models</button>
+              </div>
+              <input id="aiModel" type="text" data-i18n-placeholder="modelManualPlaceholder" placeholder="Or enter model ID manually (e.g. gpt-4o-mini)" spellcheck="false">
+              <span id="modelFetchStatus" class="inline-status" role="status" aria-live="polite"></span>
+            </div>
+
+            <div class="field">
+              <label for="aiBaseUrl" data-i18n="labelBaseUrl">API Endpoint URL</label>
+              <input id="aiBaseUrl" type="url" placeholder="https://api.openai.com/v1/chat/completions" spellcheck="false">
+              <span class="field-hint" id="providerHint"></span>
             </div>
 
             <div class="option-list">

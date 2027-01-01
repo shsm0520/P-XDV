@@ -167,6 +167,15 @@ const I18N = {
     labelProvider: 'AI Provider',
     providerCustom: 'OpenAI-Compatible Custom',
     labelModel: 'Model',
+    btnFetchModels: 'Fetch Models',
+    modelManualPlaceholder: 'Or enter model ID manually (e.g. gpt-4o-mini)',
+    modelOptCustom: 'Custom / Manual input…',
+    modelOptPlaceholder: 'Click Fetch Models to load list',
+    fetchingModels: 'Fetching models…',
+    fetchedModelsOk: n => `Loaded ${n} models`,
+    errTokenRequiredForModels: 'Enter an API token first to fetch models.',
+    errNoModelsFound: 'No compatible models returned by this endpoint.',
+    modelsFetchTimeout: 'Model list request timed out (8s).',
     labelBaseUrl: 'API Endpoint URL',
     labelToken: 'API Token (Key)',
     tokenPlaceholder: 'Enter sk-... or provider API key',
@@ -343,6 +352,15 @@ const I18N = {
     labelProvider: 'AI 제공자',
     providerCustom: 'OpenAI 호환 커스텀 엔드포인트',
     labelModel: '모델 이름',
+    btnFetchModels: '모델 불러오기',
+    modelManualPlaceholder: '또는 모델 ID 직접 입력 (예: gpt-4o-mini)',
+    modelOptCustom: '직접 입력…',
+    modelOptPlaceholder: '"모델 불러오기"로 목록 조회',
+    fetchingModels: '모델 목록 불러오는 중…',
+    fetchedModelsOk: n => `${n}개 모델 불러옴`,
+    errTokenRequiredForModels: '모델을 불러오려면 먼저 API 토큰을 입력하세요.',
+    errNoModelsFound: '이 엔드포인트에서 사용 가능한 모델을 찾지 못했습니다.',
+    modelsFetchTimeout: '모델 목록 요청 시간 초과 (8초).',
     labelBaseUrl: 'API 엔드포인트 URL',
     labelToken: 'API 토큰 (Key)',
     tokenPlaceholder: 'sk-... 또는 AI API 키 입력',
@@ -401,6 +419,8 @@ const state = {
   lastAiOutput: '',
   lastExtractedSql: '',
   healthChecked: false,
+  fetchedModels: [],
+  modelsAutoFetched: false,
   aiConfig: {
     provider: 'openai',
     model: PROVIDERS.openai.model,
@@ -475,6 +495,7 @@ function applyLanguage(lang, persist = true) {
   $('aiOutputTitle').textContent = state.aiMode === 'explain' ? t('aiOutputExplainHeading') : t('aiOutputCodeHeading');
 
   renderPresets();
+  renderModelSelect(getSelectedModelValue());
   syncTokenAndAiVisibility();
   renderSchemas();
   if (state.sqlResult) renderSqlTable();
@@ -567,8 +588,12 @@ function activateTab(tabId, updateHash = true) {
     history.replaceState(null, '', '#' + tabId);
   }
 
-  if (tabId === 'setup' && !state.healthChecked) {
-    checkHealth();
+  if (tabId === 'setup') {
+    if (!state.healthChecked) checkHealth();
+    if (state.token && !state.modelsAutoFetched) {
+      state.modelsAutoFetched = true;
+      fetchProviderModels(true);
+    }
   }
   if (tabId === 'ai') {
     refreshAiContextPreview();
@@ -598,7 +623,168 @@ window.addEventListener('hashchange', () => {
   if (TAB_IDS.includes(target)) activateTab(target, false);
 });
 
-/* ---------- AI Token & Setup Settings ---------- */
+/* ---------- AI Token, Model Discovery & Setup Settings ---------- */
+function getSelectedModelValue() {
+  const select = $('aiModelSelect');
+  const manual = $('aiModel').value.trim();
+  if (select && select.value && select.value !== '__custom__') {
+    return select.value;
+  }
+  return manual || state.aiConfig.model || PROVIDERS.openai.model;
+}
+
+function renderModelSelect(preferredModel) {
+  const select = $('aiModelSelect');
+  const manualInput = $('aiModel');
+  const providerKey = $('aiProvider').value || state.aiConfig.provider || 'openai';
+  const fallback = (PROVIDERS[providerKey] || PROVIDERS.custom).model;
+  const target = (preferredModel || state.aiConfig.model || fallback).trim();
+
+  select.replaceChildren();
+
+  if (state.fetchedModels.length > 0) {
+    for (const m of state.fetchedModels) {
+      const opt = el('option', m.label);
+      opt.value = m.id;
+      select.append(opt);
+    }
+    const customOpt = el('option', t('modelOptCustom'));
+    customOpt.value = '__custom__';
+    select.append(customOpt);
+
+    const exact = state.fetchedModels.find(m => m.id === target);
+    if (exact) {
+      select.value = exact.id;
+      manualInput.value = exact.id;
+      manualInput.hidden = true;
+    } else if (target) {
+      select.value = '__custom__';
+      manualInput.value = target;
+      manualInput.hidden = false;
+    } else {
+      select.value = state.fetchedModels[0].id;
+      manualInput.value = state.fetchedModels[0].id;
+      manualInput.hidden = true;
+    }
+  } else {
+    const defOpt = el('option', `${target} — ${t('modelOptPlaceholder')}`);
+    defOpt.value = target;
+    select.append(defOpt);
+    const customOpt = el('option', t('modelOptCustom'));
+    customOpt.value = '__custom__';
+    select.append(customOpt);
+    select.value = target;
+    manualInput.value = target;
+    manualInput.hidden = false;
+  }
+}
+
+$('aiModelSelect').addEventListener('change', e => {
+  const manualInput = $('aiModel');
+  if (e.target.value === '__custom__') {
+    manualInput.hidden = false;
+    manualInput.focus();
+  } else {
+    manualInput.value = e.target.value;
+    if (state.fetchedModels.length > 0) manualInput.hidden = true;
+  }
+});
+
+async function fetchProviderModels(silent = false) {
+  const provider = $('aiProvider').value || 'openai';
+  const token = $('aiToken').value.trim();
+  const baseUrl = ($('aiBaseUrl').value.trim() || (PROVIDERS[provider] || PROVIDERS.custom).baseUrl).replace(/\/$/, '');
+  const statusNode = $('modelFetchStatus');
+  const btn = $('fetchModelsBtn');
+
+  if (!token && provider !== 'custom') {
+    if (!silent) setStatus(statusNode, t('errTokenRequiredForModels'), 'err');
+    return;
+  }
+
+  btn.disabled = true;
+  setStatus(statusNode, t('fetchingModels'));
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+
+  try {
+    let models = [];
+    if (provider === 'gemini') {
+      const url = `${baseUrl}?pageSize=100&key=${encodeURIComponent(token)}`;
+      const res = await fetch(url, { signal: controller.signal });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error?.message || `Gemini API error (${res.status})`);
+      models = (data.models || [])
+        .filter(m => !Array.isArray(m.supportedGenerationMethods) || m.supportedGenerationMethods.includes('generateContent'))
+        .map(m => {
+          const id = String(m.name || '').replace(/^models\//, '');
+          const label = m.displayName && m.displayName !== id ? `${m.displayName} (${id})` : id;
+          return { id, label };
+        })
+        .filter(m => m.id);
+    } else if (provider === 'anthropic') {
+      const modelsUrl = /\/messages$/.test(baseUrl) ? baseUrl.replace(/\/messages$/, '/models') : `${baseUrl}/models`;
+      const res = await fetch(modelsUrl, {
+        headers: {
+          'x-api-key': token,
+          'anthropic-version': '2023-06-01',
+          'anthropic-dangerous-direct-browser-access': 'true'
+        },
+        signal: controller.signal
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error?.message || `Anthropic API error (${res.status})`);
+      models = (data.data || [])
+        .map(m => ({
+          id: m.id,
+          label: m.display_name && m.display_name !== m.id ? `${m.display_name} (${m.id})` : m.id
+        }))
+        .filter(m => m.id);
+    } else {
+      // OpenAI & OpenAI-compatible custom endpoints
+      const modelsUrl = /\/chat\/completions$/.test(baseUrl)
+        ? baseUrl.replace(/\/chat\/completions$/, '/models')
+        : (/\/models$/.test(baseUrl) ? baseUrl : `${baseUrl}/models`);
+      const headers = token ? { Authorization: `Bearer ${token}` } : {};
+      const res = await fetch(modelsUrl, { headers, signal: controller.signal });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error?.message || `API error (${res.status})`);
+      const rawList = Array.isArray(data.data)
+        ? data.data.map(m => m.id)
+        : (Array.isArray(data.models) ? data.models.map(m => m.id || m.name) : []);
+      let ids = [...new Set(rawList.filter(Boolean))];
+      if (provider === 'openai') {
+        const filtered = ids.filter(id => !/(whisper|tts-|dall-e|embedding|moderation|babbage|davinci|realtime|audio|transcribe)/i.test(id));
+        if (filtered.length > 0) ids = filtered;
+        ids.sort((a, b) => {
+          const rank = s => (/^(gpt-5|gpt-4\.1|gpt-4o|o4|o3|o1)/i.test(s) ? 0 : /^gpt-/i.test(s) ? 1 : 2);
+          return rank(a) - rank(b) || a.localeCompare(b);
+        });
+      } else {
+        ids.sort((a, b) => a.localeCompare(b));
+      }
+      models = ids.map(id => ({ id, label: id }));
+    }
+
+    if (!models.length) {
+      throw new Error(t('errNoModelsFound'));
+    }
+
+    state.fetchedModels = models;
+    renderModelSelect(getSelectedModelValue());
+    setStatus(statusNode, t('fetchedModelsOk', models.length), 'ok');
+  } catch (e) {
+    const msg = e.name === 'AbortError' ? t('modelsFetchTimeout') : e.message;
+    setStatus(statusNode, msg, 'err');
+  } finally {
+    clearTimeout(timer);
+    btn.disabled = false;
+  }
+}
+
+$('fetchModelsBtn').addEventListener('click', () => fetchProviderModels(false));
+
 function loadSavedSettings() {
   try {
     const savedLang = localStorage.getItem(STORAGE_LANG_KEY);
@@ -637,6 +823,7 @@ function applyConfigToForm() {
   $('enableAiExplainCheck').checked = c.enableExplain !== false;
   $('enableAiCodeCheck').checked = c.enableCode !== false;
   $('summaryOnlyPrivacyCheck').checked = c.summaryOnly !== false;
+  renderModelSelect(c.model || PROVIDERS[providerKey].model);
 }
 
 function syncTokenAndAiVisibility() {
@@ -674,9 +861,12 @@ function syncTokenAndAiVisibility() {
 $('aiProvider').addEventListener('change', e => {
   const key = e.target.value;
   const preset = PROVIDERS[key] || PROVIDERS.custom;
+  state.fetchedModels = [];
   $('aiModel').value = preset.model;
   $('aiBaseUrl').value = preset.baseUrl;
   $('providerHint').textContent = dict().providerHints[key] || dict().providerHints.custom;
+  setStatus($('modelFetchStatus'), '');
+  renderModelSelect(preset.model);
 });
 
 $('toggleTokenVisibilityBtn').addEventListener('click', () => {
@@ -690,9 +880,10 @@ $('aiSettingsForm').addEventListener('submit', e => {
   e.preventDefault();
   const provider = $('aiProvider').value;
   const preset = PROVIDERS[provider] || PROVIDERS.custom;
+  const chosenModel = getSelectedModelValue() || preset.model;
   state.aiConfig = {
     provider,
-    model: $('aiModel').value.trim() || preset.model,
+    model: chosenModel,
     baseUrl: $('aiBaseUrl').value.trim() || preset.baseUrl,
     persistToken: $('persistTokenCheck').checked,
     enableExplain: $('enableAiExplainCheck').checked,
@@ -729,11 +920,15 @@ $('aiSettingsForm').addEventListener('submit', e => {
 
 $('clearAiTokenBtn').addEventListener('click', () => {
   state.token = '';
+  state.fetchedModels = [];
+  state.modelsAutoFetched = false;
   $('aiToken').value = '';
   try {
     sessionStorage.removeItem(STORAGE_TOKEN_KEY);
     localStorage.removeItem(STORAGE_TOKEN_KEY);
   } catch { /* ignore */ }
+  setStatus($('modelFetchStatus'), '');
+  renderModelSelect();
   syncTokenAndAiVisibility();
   if (state.explainResult) renderExplainTable(state.explainResult);
   setStatus($('setupSaveStatus'), t('tokenCleared'), 'ok');
