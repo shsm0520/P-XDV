@@ -1,215 +1,74 @@
 <!DOCTYPE html>
-<html lang="ko">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="P-XDV v3 tabbed workbench for explainable data valuation, pattern explanations, and AI-assisted explanation and code generation.">
+  <meta name="description" content="P-XDV tabbed workbench for explainable data valuation, pattern explanations, and optional AI explanation and code generation.">
   <title>P-XDV · Explainable Data Valuation Workbench</title>
-  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./v3.css">
 </head>
 <body>
   <header class="app-header">
     <div class="header-top">
       <div class="brand">
         <h1>P-XDV</h1>
-        <span class="brand-sub">Provenance-based Explainable Data Valuation</span>
+        <span class="brand-sub" data-i18n="brandSub">Provenance-based Explainable Data Valuation</span>
       </div>
-      <div class="header-controls">
-        <button id="engineStatusBtn" type="button" class="status-chip" title="엔진 연결 상태 확인">
-          <span class="dot" id="engineStatusDot"></span>
-          <span id="engineStatusText">엔진 확인 중…</span>
-        </button>
-        <button id="tokenStatusBtn" type="button" class="status-chip" title="사전설정 탭에서 AI 토큰 설정">
-          <span class="dot" id="tokenStatusDot"></span>
-          <span id="tokenStatusText">AI 토큰 미설정</span>
-        </button>
-        <label class="version-wrap" for="versionSwitcher">
-          <span class="sr-only">UI 버전 선택</span>
-          <select id="versionSwitcher" aria-label="UI 버전 선택">
-            <option value="v3">v3</option>
-          </select>
-        </label>
+      <div class="lang-switch" role="group" aria-label="Language">
+        <button id="langBtnEn" type="button" class="lang-btn active" data-lang="en" aria-pressed="true">EN</button>
+        <button id="langBtnKo" type="button" class="lang-btn" data-lang="ko" aria-pressed="false">한국어</button>
       </div>
     </div>
 
-    <nav class="tab-bar" role="tablist" aria-label="P-XDV 작업 단계">
-      <button id="tab-setup" class="tab-btn" role="tab" type="button" aria-selected="true" aria-controls="panel-setup" data-tab="setup">
+    <nav class="tab-bar" role="tablist" aria-label="Workspace Tabs">
+      <button id="tab-data" class="tab-btn" role="tab" type="button" aria-selected="true" aria-controls="panel-data" data-tab="data">
         <span class="tab-step">01</span>
-        <span>사전설정</span>
-      </button>
-      <button id="tab-data" class="tab-btn" role="tab" type="button" aria-selected="false" aria-controls="panel-data" data-tab="data">
-        <span class="tab-step">02</span>
-        <span>데이터 · 스키마</span>
+        <span data-i18n="tabData">Data &amp; Schema</span>
       </button>
       <button id="tab-valuation" class="tab-btn" role="tab" type="button" aria-selected="false" aria-controls="panel-valuation" data-tab="valuation">
-        <span class="tab-step">03</span>
-        <span>쿼리 · 가격 평가</span>
+        <span class="tab-step">02</span>
+        <span data-i18n="tabValuation">Query &amp; Valuation</span>
       </button>
       <button id="tab-explanations" class="tab-btn" role="tab" type="button" aria-selected="false" aria-controls="panel-explanations" data-tab="explanations">
-        <span class="tab-step">04</span>
-        <span>패턴 설명</span>
+        <span class="tab-step">03</span>
+        <span data-i18n="tabExplanations">Explanations</span>
       </button>
-      <button id="tab-ai" class="tab-btn" role="tab" type="button" aria-selected="false" aria-controls="panel-ai" data-tab="ai">
-        <span class="tab-step">05</span>
-        <span>AI 어시스턴트</span>
+      <button id="tab-ai" class="tab-btn" role="tab" type="button" aria-selected="false" aria-controls="panel-ai" data-tab="ai" hidden>
+        <span class="tab-step">AI</span>
+        <span data-i18n="tabAi">AI Assistant</span>
+      </button>
+      <button id="tab-setup" class="tab-btn tab-setup" role="tab" type="button" aria-selected="false" aria-controls="panel-setup" data-tab="setup">
+        <span class="tab-step">⚙</span>
+        <span data-i18n="tabSetup">Setup</span>
       </button>
     </nav>
   </header>
 
   <main class="workspace">
-    <!-- TAB 1: 사전설정 (Token & Connection) -->
-    <section id="panel-setup" class="tab-panel active" role="tabpanel" aria-labelledby="tab-setup">
+    <!-- TAB 1: Data & Schema -->
+    <section id="panel-data" class="tab-panel active" role="tabpanel" aria-labelledby="tab-data">
       <div class="panel-head">
         <div>
-          <h2>사전설정 및 AI 토큰</h2>
-          <p class="panel-desc">
-            AI 설명 생성과 코드·SQL 생성 기능에 사용할 API 토큰을 설정합니다. 토큰 없이도 데이터 업로드·가격 평가·패턴 설명 등 모든 기본 엔진 분석을 실행할 수 있습니다.
-          </p>
-        </div>
-        <button id="goToDataBtn" type="button" class="btn primary">데이터 · 스키마로 이동 →</button>
-      </div>
-
-      <div class="split-grid">
-        <article class="surface">
-          <div class="surface-head">
-            <h3>AI 연동 토큰 설정</h3>
-            <span id="setupTokenBadge" class="badge neutral">미설정</span>
-          </div>
-
-          <form id="aiSettingsForm" class="form-stack" autocomplete="off">
-            <div class="field-row">
-              <div class="field">
-                <label for="aiProvider">AI 제공자</label>
-                <select id="aiProvider">
-                  <option value="openai">OpenAI</option>
-                  <option value="anthropic">Anthropic (Claude)</option>
-                  <option value="gemini">Google Gemini</option>
-                  <option value="custom">OpenAI 호환 커스텀 엔드포인트</option>
-                </select>
-              </div>
-              <div class="field">
-                <label for="aiModel">모델 이름</label>
-                <input id="aiModel" type="text" placeholder="gpt-4o-mini" spellcheck="false">
-              </div>
-            </div>
-
-            <div class="field">
-              <label for="aiBaseUrl">API 엔드포인트 URL</label>
-              <input id="aiBaseUrl" type="url" placeholder="https://api.openai.com/v1/chat/completions" spellcheck="false">
-              <span class="field-hint" id="providerHint">브라우저에서 직접 호출하며, 토큰은 백엔드 서버로 전송·저장되지 않습니다.</span>
-            </div>
-
-            <div class="field">
-              <label for="aiToken">API 토큰 (Key)</label>
-              <div class="token-input-group">
-                <input id="aiToken" type="password" placeholder="sk-... 또는 AI API 키 입력" autocomplete="new-password" spellcheck="false">
-                <button id="toggleTokenVisibilityBtn" type="button" class="btn ghost">표시</button>
-              </div>
-            </div>
-
-            <div class="option-list">
-              <label class="check-row">
-                <input id="persistTokenCheck" type="checkbox">
-                <span>
-                  <strong>이 브라우저에 토큰 유지 (localStorage)</strong>
-                  <small>해제 시 현재 탭 세션(sessionStorage)에만 임시 보관되며 브라우저를 닫으면 삭제됩니다.</small>
-                </span>
-              </label>
-              <label class="check-row">
-                <input id="enableAiExplainCheck" type="checkbox" checked>
-                <span>
-                  <strong>AI 설명 생성 활성화</strong>
-                  <small>가격 평가 결과와 Top-K 패턴 지표를 자연어로 요약·해석합니다.</small>
-                </span>
-              </label>
-              <label class="check-row">
-                <input id="enableAiCodeCheck" type="checkbox" checked>
-                <span>
-                  <strong>AI 코드 · SQL 생성 활성화</strong>
-                  <small>현재 DB 스키마를 참고해 JOIN SQL 쿼리와 Python API 호출 코드를 생성합니다.</small>
-                </span>
-              </label>
-              <label class="check-row">
-                <input id="summaryOnlyPrivacyCheck" type="checkbox" checked>
-                <span>
-                  <strong>집계 요약·스키마만 AI에 전달 (권장)</strong>
-                  <small>원본 테이블 행 데이터를 제외하고 스키마, 총합, 패턴 지표만 컨텍스트로 보냅니다.</small>
-                </span>
-              </label>
-            </div>
-
-            <div class="action-bar">
-              <button id="saveAiSettingsBtn" type="submit" class="btn primary">설정 저장</button>
-              <button id="clearAiTokenBtn" type="button" class="btn danger-ghost">토큰 삭제</button>
-              <span id="setupSaveStatus" class="inline-status" role="status" aria-live="polite"></span>
-            </div>
-          </form>
-        </article>
-
-        <article class="surface">
-          <div class="surface-head">
-            <h3>엔진 및 백엔드 상태</h3>
-            <button id="recheckEngineBtn" type="button" class="btn subtle">연결 다시 확인</button>
-          </div>
-
-          <dl class="kv-list">
-            <div>
-              <dt>API 프록시</dt>
-              <dd><code>/api/</code></dd>
-            </div>
-            <div>
-              <dt>백엔드 헬스체크</dt>
-              <dd id="healthzDetail">확인 중…</dd>
-            </div>
-            <div>
-              <dt>등록된 테이블</dt>
-              <dd id="schemaCountDetail">확인 중…</dd>
-            </div>
-            <div>
-              <dt>현재 UI 버전</dt>
-              <dd id="currentVersionDetail">v3</dd>
-            </div>
-          </dl>
-
-          <div class="divider"></div>
-
-          <div class="guide-box">
-            <h4>권장 작업 순서</h4>
-            <ol>
-              <li>필요 시 왼쪽에서 AI API 토큰을 저장합니다.</li>
-              <li><strong>데이터 · 스키마</strong> 탭에서 Owned/Shared 테이블을 확인하거나 CSV를 올립니다.</li>
-              <li><strong>쿼리 · 가격 평가</strong> 탭에서 SQL을 실행하고 IG·가격을 산출합니다.</li>
-              <li><strong>패턴 설명</strong> 탭에서 Top-K 패턴을 생성하고, <strong>AI 어시스턴트</strong> 탭에서 자연어 설명이나 SQL·Python 코드를 생성합니다.</li>
-            </ol>
-          </div>
-        </article>
-      </div>
-    </section>
-
-    <!-- TAB 2: 데이터 · 스키마 -->
-    <section id="panel-data" class="tab-panel" role="tabpanel" aria-labelledby="tab-data" hidden>
-      <div class="panel-head">
-        <div>
-          <h2>데이터 업로드 및 테이블 스키마</h2>
-          <p class="panel-desc">
-            Owned(구매자)와 Shared(판매자) CSV를 등록하거나 기본 AQI 예제의 스키마를 확인합니다. UTF-8 CSV 최대 5 MB, 24열, 10,000행까지 지원합니다.
+          <h2 data-i18n="dataTitle">Data Upload &amp; Table Schema</h2>
+          <p class="panel-desc" data-i18n="dataDesc">
+            Upload Owned (buyer) and Shared (seller) CSV datasets or inspect existing AQI demo tables. Supports UTF-8 CSV up to 5 MB, 24 columns, and 10,000 rows.
           </p>
         </div>
         <div class="panel-actions">
-          <button id="refreshSchemaBtn" type="button" class="btn subtle">스키마 새로고침</button>
-          <button id="goToValuationBtn" type="button" class="btn primary">쿼리 · 가격 평가로 →</button>
+          <button id="refreshSchemaBtn" type="button" class="btn subtle" data-i18n="btnRefreshSchema">Refresh Schema</button>
+          <button id="goToValuationBtn" type="button" class="btn primary" data-i18n="btnGoValuation">Query &amp; Valuation →</button>
         </div>
       </div>
 
       <div class="split-grid">
         <article class="surface">
           <div class="surface-head">
-            <h3>Owned (구매자) CSV 업로드</h3>
-            <span class="badge neutral">접미사 _owned 자동 부여</span>
+            <h3 data-i18n="ownedUploadTitle">Owned (Buyer) CSV Upload</h3>
+            <span class="badge neutral" data-i18n="ownedSuffixBadge">Auto _owned suffix</span>
           </div>
           <div class="upload-row">
-            <input id="ownedTableName" type="text" placeholder="테이블 이름 (예: hospital_owned)" spellcheck="false">
-            <button id="uploadOwnedBtn" type="button" class="btn primary">CSV 선택</button>
+            <input id="ownedTableName" type="text" data-i18n-placeholder="ownedNamePlaceholder" placeholder="Table name (e.g. hospital_owned)" spellcheck="false">
+            <button id="uploadOwnedBtn" type="button" class="btn primary" data-i18n="btnChooseCsv">Choose CSV</button>
             <input id="ownedFileInput" type="file" accept=".csv" hidden>
           </div>
           <p id="ownedUploadStatus" class="inline-status" role="status" aria-live="polite"></p>
@@ -217,12 +76,12 @@
 
         <article class="surface">
           <div class="surface-head">
-            <h3>Shared (판매자) CSV 업로드</h3>
-            <span class="badge neutral">접미사 _shared 자동 부여</span>
+            <h3 data-i18n="sharedUploadTitle">Shared (Seller) CSV Upload</h3>
+            <span class="badge neutral" data-i18n="sharedSuffixBadge">Auto _shared suffix</span>
           </div>
           <div class="upload-row">
-            <input id="sharedTableName" type="text" placeholder="테이블 이름 (예: market_shared)" spellcheck="false">
-            <button id="uploadSharedBtn" type="button" class="btn primary">CSV 선택</button>
+            <input id="sharedTableName" type="text" data-i18n-placeholder="sharedNamePlaceholder" placeholder="Table name (e.g. market_shared)" spellcheck="false">
+            <button id="uploadSharedBtn" type="button" class="btn primary" data-i18n="btnChooseCsv">Choose CSV</button>
             <input id="sharedFileInput" type="file" accept=".csv" hidden>
           </div>
           <p id="sharedUploadStatus" class="inline-status" role="status" aria-live="polite"></p>
@@ -232,86 +91,89 @@
       <div class="split-grid schema-grid">
         <article class="surface">
           <div class="surface-head">
-            <h3>Owned 스키마</h3>
-            <span id="ownedTableCount" class="badge neutral">0개 테이블</span>
+            <h3 data-i18n="ownedSchemasTitle">Owned Schemas</h3>
+            <span id="ownedTableCount" class="badge neutral">0 tables</span>
           </div>
           <div id="ownedSchemasBox" class="schema-list">
-            <p class="empty-note">스키마를 불러오는 중…</p>
+            <p class="empty-note" data-i18n="loadingSchemas">Loading schemas…</p>
           </div>
         </article>
 
         <article class="surface">
           <div class="surface-head">
-            <h3>Shared 스키마</h3>
-            <span id="sharedTableCount" class="badge neutral">0개 테이블</span>
+            <h3 data-i18n="sharedSchemasTitle">Shared Schemas</h3>
+            <span id="sharedTableCount" class="badge neutral">0 tables</span>
           </div>
           <div id="sharedSchemasBox" class="schema-list">
-            <p class="empty-note">스키마를 불러오는 중…</p>
+            <p class="empty-note" data-i18n="loadingSchemas">Loading schemas…</p>
           </div>
         </article>
       </div>
     </section>
 
-    <!-- TAB 3: 쿼리 · 가격 평가 -->
+    <!-- TAB 2: Query & Valuation -->
     <section id="panel-valuation" class="tab-panel" role="tabpanel" aria-labelledby="tab-valuation" hidden>
       <div class="panel-head">
         <div>
-          <h2>SQL 쿼리 및 데이터 가격 평가</h2>
-          <p class="panel-desc">
-            단순 SELECT와 등호(=) JOIN 쿼리로 통합 결과를 미리 보거나, <code>IG OF (...)</code>로 속성별 정보량과 조정 가격을 산출합니다.
+          <h2 data-i18n="valTitle">SQL Query &amp; Data Valuation</h2>
+          <p class="panel-desc" data-i18n="valDesc">
+            Preview integrated rows with a simple SELECT and equality JOIN, or run IG OF (...) to estimate attribute-level information gain and adjusted price.
           </p>
         </div>
         <div class="panel-actions">
-          <button id="resetAqiQueryBtn" type="button" class="btn subtle">AQI 기본 쿼리</button>
-          <button id="openAiSqlBtn" type="button" class="btn teal-ghost">AI로 SQL 작성 →</button>
+          <button id="resetAqiQueryBtn" type="button" class="btn subtle" data-i18n="btnResetAqi">AQI Default Query</button>
+          <button id="openAiSqlBtn" type="button" class="btn teal-ghost" data-i18n="btnAskAiSql" hidden>Generate SQL with AI →</button>
         </div>
       </div>
 
       <article class="surface">
         <div class="field">
-          <label for="sqlQueryInput">통합 SQL 쿼리</label>
+          <label for="sqlQueryInput" data-i18n="labelSqlQuery">Integration SQL Query</label>
           <textarea id="sqlQueryInput" rows="3" spellcheck="false" placeholder="SELECT * FROM owned o FULL OUTER JOIN shared s ON (o.county = s.county AND o.year = s.year)"></textarea>
         </div>
 
         <div class="derived-preview">
-          <span class="derived-label">엔진 식 미리보기</span>
+          <span class="derived-label" data-i18n="labelEngineExpr">Engine Expression</span>
           <code id="igExprPreview">IG OF (...);</code>
         </div>
 
         <div class="action-bar">
-          <button id="runSqlBtn" type="button" class="btn subtle">Execute SQL</button>
-          <button id="runValuationBtn" type="button" class="btn primary">Valuate Data (IG &amp; Price)</button>
-          <button id="jumpToExplainBtn" type="button" class="btn ghost">패턴 설명 탭으로 →</button>
+          <button id="runSqlBtn" type="button" class="btn subtle" data-i18n="btnRunSql">Execute SQL</button>
+          <button id="runValuationBtn" type="button" class="btn primary" data-i18n="btnValuate">Valuate Data (IG &amp; Price)</button>
+          <button id="jumpToExplainBtn" type="button" class="btn ghost" data-i18n="btnGoExplain">Explanations →</button>
           <span id="valuationStatus" class="inline-status" role="status" aria-live="polite"></span>
         </div>
       </article>
 
       <div id="valuationSummaryBar" class="metrics-strip" hidden>
         <div class="metric-card">
-          <span class="metric-label">결과 행 수</span>
+          <span class="metric-label" data-i18n="metricRows">Result Rows</span>
           <strong id="metricRows">0</strong>
         </div>
         <div class="metric-card">
-          <span class="metric-label">총 정보량 (Total IG)</span>
+          <span class="metric-label" data-i18n="metricTotalIg">Total IG</span>
           <strong id="metricTotalIg">-</strong>
         </div>
         <div class="metric-card">
-          <span class="metric-label">총 가격 (Total Price)</span>
+          <span class="metric-label" data-i18n="metricTotalPrice">Total Price</span>
           <strong id="metricTotalPrice">-</strong>
         </div>
         <div class="metric-card">
-          <span class="metric-label">행당 평균 가격</span>
+          <span class="metric-label" data-i18n="metricAvgPrice">Avg Price / Row</span>
           <strong id="metricAvgPrice">-</strong>
         </div>
         <div class="metric-card accent">
-          <span class="metric-label">선택 행 가격 합계 (<span id="metricSelectedCount">0</span>행)</span>
+          <span class="metric-label">
+            <span data-i18n="metricSelectedPrefix">Selected Price</span>
+            (<span id="metricSelectedCount">0</span>)
+          </span>
           <strong id="metricSelectedPrice">-</strong>
         </div>
       </div>
 
       <article id="sqlResultCard" class="surface" hidden>
         <div class="surface-head">
-          <h3>SQL 실행 결과</h3>
+          <h3 data-i18n="sqlResultTitle">SQL Query Result</h3>
           <span id="sqlResultMeta" class="badge neutral"></span>
         </div>
         <div id="sqlWarningBox" class="warning-banner" hidden></div>
@@ -321,13 +183,13 @@
       <article id="valuationResultCard" class="surface" hidden>
         <div class="surface-head">
           <div>
-            <h3>가격 평가 결과 테이블</h3>
-            <p class="sub-note">행을 체크하면 상단의 ‘선택 행 가격 합계’가 실시간으로 계산됩니다.</p>
+            <h3 data-i18n="valTableTitle">Valuation Result Table</h3>
+            <p class="sub-note" data-i18n="valTableNote">Check or uncheck rows to update the Selected Price total in real time.</p>
           </div>
           <div class="table-tools">
-            <input id="valuationFilterInput" type="search" placeholder="행 필터 검색…" aria-label="결과 테이블 필터">
-            <button id="selectAllRowsBtn" type="button" class="btn subtle">전체 선택</button>
-            <button id="clearSelectedRowsBtn" type="button" class="btn ghost">선택 해제</button>
+            <input id="valuationFilterInput" type="search" data-i18n-placeholder="filterPlaceholder" placeholder="Filter rows…" aria-label="Filter result rows">
+            <button id="selectAllRowsBtn" type="button" class="btn subtle" data-i18n="btnSelectAll">Select All</button>
+            <button id="clearSelectedRowsBtn" type="button" class="btn ghost" data-i18n="btnClearSelection">Clear</button>
           </div>
         </div>
         <div id="valuationWarningBox" class="warning-banner" hidden></div>
@@ -337,14 +199,15 @@
 
         <div class="chart-section">
           <div class="surface-head">
-            <h3>속성별 IG · 가격 기여도 차트</h3>
+            <h3 data-i18n="chartTitle">Attribute IG &amp; Price Contribution</h3>
             <div class="range-controls">
-              <label>행 범위
+              <label>
+                <span data-i18n="labelRowRange">Row Range</span>
                 <input id="chartStartRange" type="number" min="1" value="1">
                 <span>~</span>
                 <input id="chartEndRange" type="number" min="1" value="1">
               </label>
-              <button id="applyChartRangeBtn" type="button" class="btn subtle">적용</button>
+              <button id="applyChartRangeBtn" type="button" class="btn subtle" data-i18n="btnApply">Apply</button>
             </div>
           </div>
           <div id="chartAttrCheckboxes" class="checkbox-strip"></div>
@@ -353,37 +216,37 @@
       </article>
     </section>
 
-    <!-- TAB 4: 패턴 설명 -->
+    <!-- TAB 3: Pattern Explanations -->
     <section id="panel-explanations" class="tab-panel" role="tabpanel" aria-labelledby="tab-explanations" hidden>
       <div class="panel-head">
         <div>
-          <h2>Top-K 가격 패턴 설명</h2>
-          <p class="panel-desc">
-            <code>IGEXPL TOP K OF (...)</code>로 가격 차이가 두드러지는 상위 패턴과 평균 가격, 전체 평균 대비 비율, 할인율을 확인합니다.
+          <h2 data-i18n="explTitle">Top-K Price Pattern Explanations</h2>
+          <p class="panel-desc" data-i18n="explDesc">
+            Run IGEXPL TOP K OF (...) to surface high-impact patterns along with average price, global average comparison, price ratio, and discount metrics.
           </p>
         </div>
-        <button id="sendAllToAiBtn" type="button" class="btn teal-ghost">AI로 설명 요약 →</button>
+        <button id="sendAllToAiBtn" type="button" class="btn teal-ghost" data-i18n="btnSummarizeAi" hidden>Summarize with AI →</button>
       </div>
 
       <article class="surface">
         <div class="derived-preview">
-          <span class="derived-label">설명 쿼리</span>
+          <span class="derived-label" data-i18n="labelExplExpr">Explanation Query</span>
           <code id="explExprPreview">IGEXPL TOP 10 OF (...);</code>
         </div>
 
         <div class="action-bar">
           <label class="inline-field" for="explKInput">
-            <span>패턴 개수 (K, 1–50)</span>
+            <span data-i18n="labelK">Number of Patterns (K, 1–50)</span>
             <input id="explKInput" type="number" min="1" max="50" value="10">
           </label>
-          <button id="runExplainBtn" type="button" class="btn primary">Generate Explanations</button>
+          <button id="runExplainBtn" type="button" class="btn primary" data-i18n="btnRunExplain">Generate Explanations</button>
           <span id="explainStatus" class="inline-status" role="status" aria-live="polite"></span>
         </div>
       </article>
 
       <article id="explainResultCard" class="surface" hidden>
         <div class="surface-head">
-          <h3>생성된 패턴 설명</h3>
+          <h3 data-i18n="explResultTitle">Generated Pattern Explanations</h3>
           <span id="explainResultMeta" class="badge neutral"></span>
         </div>
         <div id="explainWarningBox" class="warning-banner" hidden></div>
@@ -391,108 +254,213 @@
       </article>
     </section>
 
-    <!-- TAB 5: AI 어시스턴트 (설명 생성 + 코드 생성) -->
+    <!-- TAB 4: AI Assistant (shown only when AI token is configured) -->
     <section id="panel-ai" class="tab-panel" role="tabpanel" aria-labelledby="tab-ai" hidden>
       <div class="panel-head">
         <div>
-          <h2>AI 어시스턴트</h2>
-          <p class="panel-desc">
-            현재 분석된 가격·패턴 지표를 바탕으로 자연어 설명을 생성하거나, 현재 DB 스키마에 맞는 SQL 및 Python 분석 코드를 생성합니다.
+          <h2 data-i18n="aiTitle">AI Assistant</h2>
+          <p class="panel-desc" data-i18n="aiDesc">
+            Generate natural-language explanations grounded in your valuation and pattern metrics, or generate SQL and Python snippets tailored to your current database schema.
           </p>
         </div>
-        <button id="openSetupFromAiBtn" type="button" class="btn subtle">사전설정(토큰) 열기</button>
+        <button id="openSetupFromAiBtn" type="button" class="btn subtle" data-i18n="btnAiSettings">Token Settings</button>
       </div>
 
-      <div id="aiNoTokenBanner" class="notice-banner" hidden>
-        <div>
-          <strong>AI API 토큰이 아직 설정되지 않았습니다.</strong>
-          <span>사전설정 탭에서 API 토큰을 입력하면 LLM 호출이 활성화됩니다. 토큰 없이도 아래에서 엔진 집계 기반 로컬 요약이나 템플릿 코드를 미리 볼 수 있습니다.</span>
-        </div>
-        <button id="bannerGoSetupBtn" type="button" class="btn primary">토큰 설정하기</button>
-      </div>
-
-      <div class="subtab-bar" role="tablist" aria-label="AI 기능 선택">
-        <button id="aiModeExplainBtn" type="button" class="subtab-btn active" data-ai-mode="explain">설명 생성 (Explanation)</button>
-        <button id="aiModeCodeBtn" type="button" class="subtab-btn" data-ai-mode="code">코드 · SQL 생성 (Code Gen)</button>
+      <div class="subtab-bar" role="tablist" aria-label="AI Mode">
+        <button id="aiModeExplainBtn" type="button" class="subtab-btn active" data-ai-mode="explain" data-i18n="aiModeExplain">Explanation Generator</button>
+        <button id="aiModeCodeBtn" type="button" class="subtab-btn" data-ai-mode="code" data-i18n="aiModeCode">Code &amp; SQL Generator</button>
       </div>
 
       <div class="split-grid ai-grid">
         <article class="surface">
-          <!-- AI Explanation Mode -->
           <div id="aiExplainPane">
             <div class="surface-head">
-              <h3>가격 · 패턴 자연어 설명 생성</h3>
-              <span id="aiExplainStateBadge" class="badge neutral">대기</span>
+              <h3 data-i18n="aiExplainHeading">Price &amp; Pattern Explanation</h3>
+              <span id="aiExplainStateBadge" class="badge ok">Ready</span>
             </div>
 
-            <div class="preset-row">
-              <button type="button" class="preset-chip" data-explain-preset="선택한 패턴과 전체 가격 요약의 핵심 원인을 3~5줄로 쉽게 설명해줘.">핵심 원인 요약</button>
-              <button type="button" class="preset-chip" data-explain-preset="평균 가격이 전체 평균보다 높거나 낮은 이유를 수치 근거와 함께 분석해줘.">평균가 대비 분석</button>
-              <button type="button" class="preset-chip" data-explain-preset="구매자 입장에서 어떤 데이터 속성이나 조건이 가격에 가장 큰 영향을 주는지 설명해줘.">구매자 관점 인사이트</button>
-            </div>
+            <div class="preset-row" id="explainPresetRow"></div>
 
             <div class="field">
-              <label for="aiExplainPrompt">AI에게 물어볼 내용</label>
-              <textarea id="aiExplainPrompt" rows="4" placeholder="예: 이 패턴의 평균 가격이 전체 평균보다 높은 근거를 설명해줘."></textarea>
+              <label for="aiExplainPrompt" data-i18n="labelAiExplainPrompt">Prompt</label>
+              <textarea id="aiExplainPrompt" rows="4" data-i18n-placeholder="aiExplainPlaceholder" placeholder="e.g. Explain why this pattern's average price is higher than the global average."></textarea>
             </div>
 
             <div class="action-bar">
-              <button id="runAiExplainBtn" type="button" class="btn primary">AI 설명 생성</button>
-              <button id="runLocalSummaryBtn" type="button" class="btn subtle">토큰 없이 로컬 요약 생성</button>
+              <button id="runAiExplainBtn" type="button" class="btn primary" data-i18n="btnRunAiExplain">Generate Explanation</button>
+              <button id="runLocalSummaryBtn" type="button" class="btn subtle" data-i18n="btnLocalSummary">Local Summary</button>
               <span id="aiExplainStatus" class="inline-status" role="status" aria-live="polite"></span>
             </div>
           </div>
 
-          <!-- AI Code Gen Mode -->
           <div id="aiCodePane" hidden>
             <div class="surface-head">
-              <h3>SQL · 분석 코드 생성</h3>
-              <select id="aiCodeTarget" aria-label="생성할 코드 유형">
-                <option value="sql">P-XDV JOIN SQL 쿼리</option>
-                <option value="python">Python API 호출 스크립트</option>
-                <option value="curl">cURL 호출 명령어</option>
+              <h3 data-i18n="aiCodeHeading">SQL &amp; Analysis Code</h3>
+              <select id="aiCodeTarget" aria-label="Code Target">
+                <option value="sql" data-i18n="codeTargetSql">P-XDV JOIN SQL</option>
+                <option value="python" data-i18n="codeTargetPython">Python API Script</option>
+                <option value="curl" data-i18n="codeTargetCurl">cURL Command</option>
               </select>
             </div>
 
-            <div class="preset-row">
-              <button type="button" class="preset-chip" data-code-preset="owned와 shared 테이블을 county와 year 기준으로 FULL OUTER JOIN하는 평가용 SQL을 만들어줘.">AQI FULL JOIN SQL</button>
-              <button type="button" class="preset-chip" data-code-preset="현재 쿼리로 가격 평가와 Top-10 설명을 순서대로 호출하고 총 가격을 출력하는 Python 코드를 작성해줘.">Python 평가 스크립트</button>
-              <button type="button" class="preset-chip" data-code-preset="현재 등록된 스키마를 기준으로 LEFT JOIN 비교 쿼리를 만들어줘.">LEFT JOIN 비교 SQL</button>
-            </div>
+            <div class="preset-row" id="codePresetRow"></div>
 
             <div class="field">
-              <label for="aiCodePrompt">원하는 쿼리 또는 코드 설명</label>
-              <textarea id="aiCodePrompt" rows="4" placeholder="예: county와 year로 조인하되 가격 평가가 가능한 SQL을 생성해줘."></textarea>
+              <label for="aiCodePrompt" data-i18n="labelAiCodePrompt">Describe the query or code you need</label>
+              <textarea id="aiCodePrompt" rows="4" data-i18n-placeholder="aiCodePlaceholder" placeholder="e.g. Write a FULL OUTER JOIN SQL query joining owned and shared on county and year."></textarea>
             </div>
 
             <div class="action-bar">
-              <button id="runAiCodeBtn" type="button" class="btn primary">AI 코드 생성</button>
-              <button id="runLocalTemplateBtn" type="button" class="btn subtle">토큰 없이 템플릿 생성</button>
+              <button id="runAiCodeBtn" type="button" class="btn primary" data-i18n="btnRunAiCode">Generate Code</button>
+              <button id="runLocalTemplateBtn" type="button" class="btn subtle" data-i18n="btnLocalTemplate">Local Template</button>
               <span id="aiCodeStatus" class="inline-status" role="status" aria-live="polite"></span>
             </div>
           </div>
 
           <details class="context-disclosure">
-            <summary>AI에 전달되는 컨텍스트 미리보기 (스키마 · 집계 요약)</summary>
+            <summary data-i18n="contextSummary">Preview context sent to AI (schema &amp; aggregated metrics)</summary>
             <pre id="aiContextPreview" class="code-box"></pre>
           </details>
         </article>
 
         <article class="surface">
           <div class="surface-head">
-            <h3 id="aiOutputTitle">생성 결과</h3>
+            <h3 id="aiOutputTitle" data-i18n="aiOutputHeading">Output</h3>
             <div class="panel-actions">
-              <button id="applySqlFromAiBtn" type="button" class="btn teal-ghost" hidden>쿼리 에디터에 적용</button>
-              <button id="copyAiOutputBtn" type="button" class="btn subtle" disabled>복사</button>
+              <button id="applySqlFromAiBtn" type="button" class="btn teal-ghost" data-i18n="btnApplySql" hidden>Apply to Query Editor</button>
+              <button id="copyAiOutputBtn" type="button" class="btn subtle" data-i18n="btnCopy" disabled>Copy</button>
             </div>
           </div>
-          <div id="aiOutputMeta" class="sub-note">왼쪽에서 프롬프트를 선택하거나 입력해 생성을 시작하세요.</div>
-          <pre id="aiOutputBox" class="output-box">아직 생성된 결과가 없습니다.</pre>
+          <div id="aiOutputMeta" class="sub-note" data-i18n="aiOutputHint">Pick a preset or enter a prompt on the left to generate output.</div>
+          <pre id="aiOutputBox" class="output-box" data-i18n="aiOutputEmpty">No output generated yet.</pre>
+        </article>
+      </div>
+    </section>
+
+    <!-- TAB 5: Setup (AI Token & Engine Status) -->
+    <section id="panel-setup" class="tab-panel" role="tabpanel" aria-labelledby="tab-setup" hidden>
+      <div class="panel-head">
+        <div>
+          <h2 data-i18n="setupTitle">Setup &amp; AI Token</h2>
+          <p class="panel-desc" data-i18n="setupDesc">
+            Configure an AI API token to unlock the AI Assistant tab (explanation &amp; code generation). Core valuation and pattern analysis work without a token.
+          </p>
+        </div>
+      </div>
+
+      <div class="split-grid">
+        <article class="surface">
+          <div class="surface-head">
+            <h3 data-i18n="tokenCardTitle">AI Integration Token</h3>
+            <span id="setupTokenBadge" class="badge neutral">Not configured</span>
+          </div>
+
+          <form id="aiSettingsForm" class="form-stack" autocomplete="off">
+            <div class="field-row">
+              <div class="field">
+                <label for="aiProvider" data-i18n="labelProvider">AI Provider</label>
+                <select id="aiProvider">
+                  <option value="openai">OpenAI</option>
+                  <option value="anthropic">Anthropic (Claude)</option>
+                  <option value="gemini">Google Gemini</option>
+                  <option value="custom" data-i18n="providerCustom">OpenAI-Compatible Custom</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="aiModel" data-i18n="labelModel">Model</label>
+                <input id="aiModel" type="text" placeholder="gpt-4o-mini" spellcheck="false">
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="aiBaseUrl" data-i18n="labelBaseUrl">API Endpoint URL</label>
+              <input id="aiBaseUrl" type="url" placeholder="https://api.openai.com/v1/chat/completions" spellcheck="false">
+              <span class="field-hint" id="providerHint"></span>
+            </div>
+
+            <div class="field">
+              <label for="aiToken" data-i18n="labelToken">API Token (Key)</label>
+              <div class="token-input-group">
+                <input id="aiToken" type="password" data-i18n-placeholder="tokenPlaceholder" placeholder="Enter sk-... or provider API key" autocomplete="new-password" spellcheck="false">
+                <button id="toggleTokenVisibilityBtn" type="button" class="btn ghost" data-i18n="btnShow">Show</button>
+              </div>
+            </div>
+
+            <div class="option-list">
+              <label class="check-row">
+                <input id="persistTokenCheck" type="checkbox">
+                <span>
+                  <strong data-i18n="optPersistTitle">Remember token in this browser (localStorage)</strong>
+                  <small data-i18n="optPersistDesc">When unchecked, the token is kept in sessionStorage only and cleared when the tab closes.</small>
+                </span>
+              </label>
+              <label class="check-row">
+                <input id="enableAiExplainCheck" type="checkbox" checked>
+                <span>
+                  <strong data-i18n="optExplainTitle">Enable AI Explanation Generator</strong>
+                  <small data-i18n="optExplainDesc">Summarize valuation totals and Top-K pattern metrics in plain language.</small>
+                </span>
+              </label>
+              <label class="check-row">
+                <input id="enableAiCodeCheck" type="checkbox" checked>
+                <span>
+                  <strong data-i18n="optCodeTitle">Enable AI Code &amp; SQL Generator</strong>
+                  <small data-i18n="optCodeDesc">Generate schema-aware JOIN SQL queries and Python API snippets.</small>
+                </span>
+              </label>
+              <label class="check-row">
+                <input id="summaryOnlyPrivacyCheck" type="checkbox" checked>
+                <span>
+                  <strong data-i18n="optPrivacyTitle">Send schema &amp; aggregated summaries only (recommended)</strong>
+                  <small data-i18n="optPrivacyDesc">Excludes raw table rows from AI prompts, sending only schema and summary metrics.</small>
+                </span>
+              </label>
+            </div>
+
+            <div class="action-bar">
+              <button id="saveAiSettingsBtn" type="submit" class="btn primary" data-i18n="btnSaveSettings">Save Settings</button>
+              <button id="clearAiTokenBtn" type="button" class="btn danger-ghost" data-i18n="btnClearToken">Clear Token</button>
+              <span id="setupSaveStatus" class="inline-status" role="status" aria-live="polite"></span>
+            </div>
+          </form>
+        </article>
+
+        <article class="surface">
+          <div class="surface-head">
+            <h3 data-i18n="engineCardTitle">Backend &amp; Engine Status</h3>
+            <button id="recheckEngineBtn" type="button" class="btn subtle" data-i18n="btnRecheck">Test Connection</button>
+          </div>
+
+          <dl class="kv-list">
+            <div>
+              <dt data-i18n="kvApiProxy">API Endpoint</dt>
+              <dd><code>/api/</code></dd>
+            </div>
+            <div>
+              <dt data-i18n="kvHealth">Backend Health</dt>
+              <dd id="healthzDetail">-</dd>
+            </div>
+            <div>
+              <dt data-i18n="kvTables">Loaded Tables</dt>
+              <dd id="schemaCountDetail">-</dd>
+            </div>
+          </dl>
+
+          <div class="divider"></div>
+
+          <div class="guide-box">
+            <h4 data-i18n="guideTitle">How AI Tab Works</h4>
+            <ol>
+              <li data-i18n="guideStep1">Without a token, the AI Assistant tab stays hidden and all core P-XDV features work normally.</li>
+              <li data-i18n="guideStep2">Once you save an API token here, the AI Assistant tab automatically appears in the top bar.</li>
+              <li data-i18n="guideStep3">Clearing the token removes it from browser storage and hides the AI Assistant tab again.</li>
+            </ol>
+          </div>
         </article>
       </div>
     </section>
   </main>
 
-  <script src="./app.js"></script>
+  <script src="./v3.js"></script>
 </body>
 </html>
