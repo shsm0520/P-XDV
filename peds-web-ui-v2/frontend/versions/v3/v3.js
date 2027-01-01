@@ -91,6 +91,9 @@ const I18N = {
     rowsTruncated: 'First 100 rows shown',
     rowsCount: n => `${n} rows`,
     engineWarning: 'Engine diagnostic detected. Check duplicate JOIN column names before relying on these results.',
+    sellerRedactedBanner: 'Seller raw values are redacted on the server. Only buyer columns, IG, pricing, and explanations are shown.',
+    btnShowMasked: n => `Show masked columns (${n})`,
+    btnHideMasked: n => `Hide masked columns (${n})`,
     invalidRange: n => (n ? `Enter a range between 1 and ${n}.` : 'No rows available.'),
     selectAttrHint: 'Select at least one attribute to plot.',
     errEmptyQuery: 'Enter a SQL query first.',
@@ -266,6 +269,9 @@ const I18N = {
     rowsTruncated: '상위 100행 표시',
     rowsCount: n => `${n}행`,
     engineWarning: '엔진 진단 경고가 감지되었습니다. 중복 JOIN 컬럼명을 확인한 뒤 결과를 해석하세요.',
+    sellerRedactedBanner: '판매자(shared) 원본 데이터는 서버에서 마스킹되어 전송되지 않습니다. 구매자 컬럼과 IG·가격·설명 지표만 표시됩니다.',
+    btnShowMasked: n => `마스킹 컬럼 표시 (${n})`,
+    btnHideMasked: n => `마스킹 컬럼 숨기기 (${n})`,
     invalidRange: n => (n ? `1 ~ ${n} 사이의 범위를 입력하세요.` : '표시할 행이 없습니다.'),
     selectAttrHint: '비교할 속성을 하나 이상 선택하세요.',
     errEmptyQuery: 'SQL 쿼리를 입력하세요.',
@@ -396,6 +402,7 @@ const state = {
   valuationSort: { col: -1, dir: 1 },
   explainResult: null,
   selectedPatternRow: null,
+  showRedactedCols: false,
   lastAiOutput: '',
   lastExtractedSql: '',
   healthChecked: false,
@@ -475,6 +482,8 @@ function applyLanguage(lang, persist = true) {
   renderPresets();
   syncTokenAndAiVisibility();
   renderSchemas();
+  if (state.sqlResult) renderSqlTable();
+  if (state.valuationResult) renderValuationTable();
   if (state.explainResult) renderExplainTable(state.explainResult);
 }
 
@@ -901,17 +910,91 @@ function updateValuationMetrics() {
   $('metricSelectedPrice').textContent = priceIdx >= 0 ? formatNum(selectedPrice) : '-';
 }
 
+function getRedactedSet(res) {
+  return new Set(Array.isArray(res?.redacted_columns) ? res.redacted_columns : []);
+}
+
+function visibleColIndices(res) {
+  const redacted = getRedactedSet(res);
+  const all = res.columns.map((_, i) => i);
+  if (state.showRedactedCols || redacted.size === 0 || redacted.size >= res.columns.length) {
+    return all;
+  }
+  return all.filter(i => !redacted.has(i));
+}
+
+function renderCell(val, opts = {}) {
+  const td = el('td');
+  if (val === '[REDACTED]') {
+    td.append(el('span', 'REDACTED', 'redacted-pill'));
+    return td;
+  }
+  td.textContent = val === null ? 'NULL' : String(val);
+  if (opts.wrap) {
+    td.className = 'wrap-cell';
+  } else if (typeof val === 'number' || (typeof val === 'string' && val !== '' && Number.isFinite(Number(val)))) {
+    td.className = 'num';
+  }
+  return td;
+}
+
+function syncRedactedUi(res, privacyBoxId, toggleBtnId) {
+  const redacted = getRedactedSet(res);
+  const hasRedacted = redacted.size > 0;
+  $(privacyBoxId).hidden = !hasRedacted;
+  const toggleBtn = $(toggleBtnId);
+  const canToggle = hasRedacted && redacted.size < res.columns.length;
+  toggleBtn.hidden = !canToggle;
+  if (canToggle) {
+    toggleBtn.textContent = state.showRedactedCols
+      ? t('btnHideMasked', redacted.size)
+      : t('btnShowMasked', redacted.size);
+  }
+}
+
+function toggleRedactedColumns() {
+  state.showRedactedCols = !state.showRedactedCols;
+  if (state.sqlResult) renderSqlTable();
+  if (state.valuationResult) renderValuationTable();
+  if (state.explainResult) renderExplainTable(state.explainResult);
+}
+
+$('toggleSqlRedactedBtn').addEventListener('click', toggleRedactedColumns);
+$('toggleValRedactedBtn').addEventListener('click', toggleRedactedColumns);
+$('toggleExplainRedactedBtn').addEventListener('click', toggleRedactedColumns);
+
+function renderSqlTable() {
+  const res = state.sqlResult;
+  const wrap = $('sqlTableWrap');
+  wrap.replaceChildren();
+  if (!res) return;
+  syncRedactedUi(res, 'sqlPrivacyBox', 'toggleSqlRedactedBtn');
+  const colIds = visibleColIndices(res);
+
+  const tbl = el('table', undefined, 'data-table');
+  const hrow = tbl.createTHead().insertRow();
+  for (const cIdx of colIds) hrow.append(el('th', res.columns[cIdx], 'no-sort'));
+  const tbody = tbl.createTBody();
+  for (const row of res.rows) {
+    const tr = tbody.insertRow();
+    for (const cIdx of colIds) tr.append(renderCell(row[cIdx]));
+  }
+  wrap.append(tbl);
+}
+
 function renderValuationTable() {
   const res = state.valuationResult;
   const wrap = $('valuationTableWrap');
   wrap.replaceChildren();
   if (!res) return;
+  syncRedactedUi(res, 'valuationPrivacyBox', 'toggleValRedactedBtn');
 
+  const colIds = visibleColIndices(res);
   const filterTerm = state.valuationFilter.trim().toLowerCase();
   let indexed = res.rows.map((row, origIdx) => ({ row, origIdx }));
   if (filterTerm) {
     indexed = indexed.filter(({ row }) =>
-      row.some(cell => String(cell ?? '').toLowerCase().includes(filterTerm))
+      colIds.some(cIdx => String(row[cIdx] ?? '').toLowerCase().includes(filterTerm))
     );
   }
 
@@ -949,7 +1032,8 @@ function renderValuationTable() {
   checkTh.append(masterCb);
   hrow.append(checkTh);
 
-  res.columns.forEach((colName, cIdx) => {
+  for (const cIdx of colIds) {
+    const colName = res.columns[cIdx];
     const arrow = state.valuationSort.col === cIdx ? (state.valuationSort.dir === 1 ? ' ▲' : ' ▼') : '';
     const th = el('th', colName + arrow);
     th.addEventListener('click', () => {
@@ -958,7 +1042,7 @@ function renderValuationTable() {
       renderValuationTable();
     });
     hrow.append(th);
-  });
+  }
 
   const tbody = tbl.createTBody();
   for (const { row, origIdx } of indexed) {
@@ -979,13 +1063,9 @@ function renderValuationTable() {
     });
     cbTd.append(cb);
 
-    row.forEach(val => {
-      const td = el('td', val === null ? 'NULL' : String(val));
-      if (typeof val === 'number' || (typeof val === 'string' && val !== '' && Number.isFinite(Number(val)))) {
-        td.className = 'num';
-      }
-      tr.append(td);
-    });
+    for (const cIdx of colIds) {
+      tr.append(renderCell(row[cIdx]));
+    }
   }
 
   wrap.append(tbl);
@@ -1098,7 +1178,7 @@ $('runSqlBtn').addEventListener('click', async () => {
     $('sqlResultMeta').textContent = res.truncated ? t('rowsTruncated') : t('rowsCount', res.rows.length);
     $('sqlWarningBox').hidden = !res.warning;
     if (res.warning) $('sqlWarningBox').textContent = t('engineWarning');
-    $('sqlTableWrap').replaceChildren(buildSimpleTable(res.columns, res.rows, { noSort: true }));
+    renderSqlTable();
     setStatus($('valuationStatus'), t('sqlDone', res.rows.length), 'ok');
   } catch (e) {
     setStatus($('valuationStatus'), e.message, 'err');
@@ -1135,29 +1215,26 @@ $('runValuationBtn').addEventListener('click', async () => {
 function renderExplainTable(res) {
   const wrap = $('explainTableWrap');
   wrap.replaceChildren();
+  syncRedactedUi(res, 'explainPrivacyBox', 'toggleExplainRedactedBtn');
+  const colIds = visibleColIndices(res);
+  const redacted = getRedactedSet(res);
   const showAiCol = isAiEnabled() && state.aiConfig.enableExplain;
 
   const tbl = el('table', undefined, 'data-table');
   const thead = tbl.createTHead();
   const hrow = thead.insertRow();
   hrow.append(el('th', '#', 'no-sort'));
-  for (const col of res.columns) hrow.append(el('th', col, 'no-sort'));
+  for (const cIdx of colIds) hrow.append(el('th', res.columns[cIdx], 'no-sort'));
   if (showAiCol) hrow.append(el('th', 'AI', 'no-sort'));
 
   const tbody = tbl.createTBody();
   res.rows.forEach((row, idx) => {
     const tr = tbody.insertRow();
     tr.append(el('td', String(idx + 1), 'num'));
-    row.forEach((val, cIdx) => {
+    for (const cIdx of colIds) {
       const colName = res.columns[cIdx] || '';
-      const td = el('td', val === null ? 'NULL' : String(val));
-      if (/explanation/i.test(colName)) {
-        td.className = 'wrap-cell';
-      } else if (typeof val === 'number' || (typeof val === 'string' && val !== '' && Number.isFinite(Number(val)))) {
-        td.className = 'num';
-      }
-      tr.append(td);
-    });
+      tr.append(renderCell(row[cIdx], { wrap: /explanation/i.test(colName) }));
+    }
 
     if (showAiCol) {
       const actTd = tr.insertCell();
@@ -1165,7 +1242,9 @@ function renderExplainTable(res) {
       aiBtn.type = 'button';
       aiBtn.addEventListener('click', () => {
         const patternObj = {};
-        res.columns.forEach((col, cIdx) => { patternObj[col] = row[cIdx]; });
+        res.columns.forEach((col, cIdx) => {
+          if (!redacted.has(cIdx)) patternObj[col] = row[cIdx];
+        });
         state.selectedPatternRow = { rank: idx + 1, ...patternObj };
         setAiMode('explain');
         $('aiExplainPrompt').value = t('rowAiPrompt', idx + 1);
@@ -1227,28 +1306,33 @@ function buildAiContext() {
 
   if (state.valuationResult) {
     const res = state.valuationResult;
+    const redacted = getRedactedSet(res);
     const igIdx = findColumnIndex(res.columns, /^total_ig$/i);
     const priceIdx = findColumnIndex(res.columns, /^total_price$/i);
     const totalIg = igIdx >= 0 ? res.rows.reduce((s, r) => s + (Number(r[igIdx]) || 0), 0) : null;
     const totalPrice = priceIdx >= 0 ? res.rows.reduce((s, r) => s + (Number(r[priceIdx]) || 0), 0) : null;
+    const safeCols = res.columns.filter((_, i) => !redacted.has(i));
     ctx.valuation_summary = {
       row_count: res.rows.length,
       truncated: res.truncated,
-      columns: res.columns,
+      columns: safeCols,
       total_ig: totalIg,
       total_price: totalPrice,
       avg_price: totalPrice !== null && res.rows.length ? Number((totalPrice / res.rows.length).toFixed(2)) : null
     };
     if (!state.aiConfig.summaryOnly) {
-      ctx.valuation_summary.sample_rows = res.rows.slice(0, 10);
+      ctx.valuation_summary.sample_rows = res.rows.slice(0, 10).map(r => r.filter((_, i) => !redacted.has(i)));
     }
   }
 
   if (state.explainResult) {
     const ex = state.explainResult;
+    const redacted = getRedactedSet(ex);
     ctx.top_patterns = ex.rows.slice(0, 5).map((r, i) => {
       const obj = { rank: i + 1 };
-      ex.columns.forEach((col, cIdx) => { obj[col] = r[cIdx]; });
+      ex.columns.forEach((col, cIdx) => {
+        if (!redacted.has(cIdx)) obj[col] = r[cIdx];
+      });
       return obj;
     });
   }

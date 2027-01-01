@@ -23,10 +23,15 @@ query = "SELECT * FROM owned o FULL OUTER JOIN shared s ON (o.county = s.county 
 for mode, count in (("query", 5), ("price", 5), ("explain", 10)):
     result = json.loads(request("/api/run", {"mode": mode, "query": query, "k": 10}))
     rows = result["rows"]
+    redacted = result.get("redacted_columns", [])
     assert len(rows) == count and not result["truncated"], mode
+    assert redacted, f"Expected seller columns to be redacted in {mode}"
+    for row in rows:
+        for idx in redacted:
+            assert row[idx] == "[REDACTED]" or (mode == "explain" and row[idx] == "*"), (mode, idx, row[idx])
     if mode == "price":
         columns = [name.lower() for name in result["columns"]]
         assert sum(float(row[columns.index("total_price")]) for row in rows) == 425
         assert sum(int(row[columns.index("total_ig")]) for row in rows) == 59
-    print(mode, count, "engine diagnostic:", result["warning"])
+    print(mode, count, "redacted:", len(redacted), "engine diagnostic:", result["warning"])
 

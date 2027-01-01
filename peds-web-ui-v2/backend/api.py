@@ -31,9 +31,126 @@ name = r"[a-z][a-z0-9_]{0,47}"
 field = rf"(?:{name}\.)?{name}"
 equal = rf"{field}\s*=\s*{field}"
 grammar = re.compile(
-    rf"select\s+(?:\*|{field}(?:\s*,\s*{field})*)\s+from\s+({name})(?:\s+(?:as\s+)?{name})?"
+    rf"select\s+(\*|{field}(?:\s*,\s*{field})*)\s+from\s+({name})(?:\s+(?:as\s+)?({name}))?"
     rf"(?:\s+(?:(?:full|left|right)(?:\s+outer)?\s+|inner\s+)?join\s+({name})"
-    rf"(?:\s+(?:as\s+)?{name})?\s+on\s*\(?\s*{equal}(?:\s+and\s+{equal})*\s*\)?)?", re.I | re.ASCII)
+    rf"(?:\s+(?:as\s+)?({name}))?\s+on\s*\(?\s*{equal}(?:\s+and\s+{equal})*\s*\)?)?", re.I | re.ASCII)
+
+REDACTED = "[REDACTED]"
+POSTED_PRICE_COLS = {"price", "base_price", "posted_price", "ps", "p_s", "b_price"}
+SAFE_METRIC_COLS = {
+    "total_ig", "total_price", "p_s", "p", "imp", "cov", "info", "hm",
+    "match_count", "avg_p", "global_avg_p", "price_ratio", "relative_pct",
+    "discount_pct", "explanation", "total_prov_all", "pattern_ig",
+    "coverage", "informativeness", "fscoretopk",
+}
+
+
+def is_seller_table(table: str | None) -> bool:
+    return bool(table) and (table == "shared" or table.endswith("_shared"))
+
+
+def is_safe_metric(col: str) -> bool:
+    low = col.lower()
+    return low in SAFE_METRIC_COLS or low in POSTED_PRICE_COLS or low.startswith(("ig_", "price_"))
+
+
+def select_origins(select_clause, left_table, left_alias, right_table, right_alias, known):
+    if select_clause.strip() == "*":
+        origins = [("seller" if is_seller_table(left_table) else "buyer")] * len(known[left_table])
+        if right_table:
+            origins += [("seller" if is_seller_table(right_table) else "buyer")] * len(known[right_table])
+        return origins
+    left_cols = {c[0].lower() for c in known[left_table]}
+    right_cols = {c[0].lower() for c in known[right_table]} if right_table else set()
+    origins = []
+    for item in (part.strip() for part in select_clause.split(",")):
+        if "." in item:
+            alias, _ = item.split(".", 1)
+            a = alias.strip().lower()
+            if right_table and a == right_alias:
+                origins.append("seller" if is_seller_table(right_table) else "buyer")
+            else:
+                origins.append("seller" if is_seller_table(left_table) else "buyer")
+        else:
+            col = item.lower()
+            in_left, in_right = col in left_cols, col in right_cols
+            if in_left and not in_right:
+                origins.append("seller" if is_seller_table(left_table) else "buyer")
+            elif in_right and not in_left:
+                origins.append("seller" if is_seller_table(right_table) else "buyer")
+            else:
+                origins.append("seller" if (is_seller_table(left_table) or is_seller_table(right_table)) else "buyer")
+    return origins
+
+
+def sanitize_explanation_text(text: str, left_is_seller: bool) -> str:
+    text = re.sub(r"(The sharers [A-Za-z0-9_]+ value is )[^.]+(\.)", rf"\1{REDACTED}\2", text)
+    if left_is_seller:
+        text = re.sub(r"(The owners [A-Za-z0-9_]+ value is )[^.]+(\.)", rf"\1{REDACTED}\2", text)
+    text = re.sub(r"(The integrated output [A-Za-z0-9_]+ changed from the owners value [^.]+? to )[^.]+(\.)", rf"\1{REDACTED}\2", text)
+    text = re.sub(r"(The integrated output [A-Za-z0-9_]+ is )[^.]+(\.)", rf"\1{REDACTED}\2", text)
+    return text
+
+
+def redact_result(mode, columns, rows, col_table_oids, seller_oids, left_table, right_table, q_origins):
+    left_seller = is_seller_table(left_table)
+    right_seller = is_seller_table(right_table)
+    if not (left_seller or right_seller):
+        return [list(r) for r in rows], []
+
+    redacted_idx = set()
+    if mode == "query":
+        for i, col in enumerate(columns):
+            if col.lower() in POSTED_PRICE_COLS:
+                continue
+            oid = col_table_oids[i] if i < len(col_table_oids) else 0
+            if oid in seller_oids or (oid == 0 and i < len(q_origins) and q_origins[i] == "seller"):
+                redacted_idx.add(i)
+    else:
+        for i, col in enumerate(columns):
+            low = col.lower()
+            if is_safe_metric(low):
+                continue
+            stripped = low.removeprefix("index_").removeprefix("i_")
+            if low.startswith(("provw_", "prov_w_")):
+                redacted_idx.add(i)
+            elif stripped.startswith("a_"):
+                if left_seller:
+                    redacted_idx.add(i)
+            elif stripped.startswith("b_"):
+                if right_seller:
+                    redacted_idx.add(i)
+            else:
+                # Integrated Q-output columns can expose seller values or seller-only rows.
+                redacted_idx.add(i)
+
+    buyer_prefix = "b_" if left_seller and not right_seller else "a_"
+    buyer_attr_indices = {}
+    for i, col in enumerate(columns):
+        stripped = col.lower().removeprefix("index_").removeprefix("i_")
+        if stripped.startswith(buyer_prefix):
+            buyer_attr_indices[stripped[len(buyer_prefix):]] = i
+
+    expl_idx = next((i for i, c in enumerate(columns) if c.lower() == "explanation"), None)
+    clean_rows = []
+    for row in rows:
+        vals = list(row)
+        for i in redacted_idx:
+            if mode == "explain" and vals[i] == "*":
+                continue
+            vals[i] = REDACTED
+        if mode == "explain" and expl_idx is not None and isinstance(vals[expl_idx], str):
+            text = sanitize_explanation_text(vals[expl_idx], left_seller)
+            for attr_name, b_idx in buyer_attr_indices.items():
+                if row[b_idx] is None:
+                    text = re.sub(
+                        rf"(The join attribute {re.escape(attr_name)} is )[^.]+(\.)",
+                        rf"\1{REDACTED}\2",
+                        text,
+                    )
+            vals[expl_idx] = text
+        clean_rows.append(vals)
+    return clean_rows, sorted(redacted_idx)
 
 
 class Job(BaseModel):
@@ -109,14 +226,29 @@ def proxy(job: Job):
 def run(job: Job):
     query = job.query.strip().removesuffix(";").strip()
     match = grammar.fullmatch(query)
-    if not match or (job.mode != "query" and not match[2]):
+    if not match or (job.mode != "query" and not match[4]):
         raise HTTPException(400, "Use a simple SELECT with one equality JOIN for valuation. See the AQI example.")
+    select_clause, left_table, left_alias, right_table, right_alias = match.groups()
+    left_table = left_table.lower()
+    left_alias = (left_alias or left_table).lower()
+    right_table = right_table.lower() if right_table else None
+    right_alias = (right_alias or right_table).lower() if right_table else None
     with psycopg.connect() as db:
         db.execute("SET TRANSACTION READ ONLY")
         db.execute("SET LOCAL statement_timeout = '25s'")
         known = schemas(db)
-        if any(t and t.lower() not in known for t in match.groups()):
+        if any(t and t not in known for t in (left_table, right_table)):
             raise HTTPException(400, "Unknown table. Refresh schemas.")
+        q_origins = select_origins(select_clause, left_table, left_alias, right_table, right_alias, known)
+        seller_tables = [t for t in (left_table, right_table) if is_seller_table(t)]
+        seller_oids = set()
+        if job.mode == "query" and seller_tables:
+            seller_oids = {
+                r[0] for r in db.execute(
+                    "SELECT oid FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relname = ANY(%s)",
+                    (seller_tables,),
+                )
+            }
         warning = False
         if job.mode != "query":
             prefix = "IG" if job.mode == "price" else f"IGEXPL TOP {job.k}"
@@ -137,7 +269,13 @@ def run(job: Job):
             with db.cursor(name="preview") as cur:
                 cur.execute(query)
                 rows = cur.fetchmany(101)
-                return {"columns":[c.name for c in cur.description], "rows":rows[:100],
-                        "truncated":len(rows)>100, "warning":warning}
+                columns = [c.name for c in cur.description]
+                col_table_oids = [c.table_oid or 0 for c in cur.description]
+                clean_rows, redacted_cols = redact_result(
+                    job.mode, columns, rows[:100], col_table_oids,
+                    seller_oids, left_table, right_table, q_origins,
+                )
+                return {"columns": columns, "rows": clean_rows, "redacted_columns": redacted_cols,
+                        "truncated": len(rows) > 100, "warning": warning}
         except psycopg.Error as e:
             raise HTTPException(400, e.diag.message_primary or "Query failed.")

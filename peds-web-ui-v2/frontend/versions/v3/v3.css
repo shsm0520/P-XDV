@@ -629,6 +629,30 @@ textarea:focus {
   font-size: 13px;
 }
 
+.privacy-banner {
+  margin-bottom: 12px;
+  padding: 9px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--primary-soft);
+  border: 1px solid #c5daf0;
+  color: var(--primary);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.redacted-pill {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
 /* Metrics Strip */
 .metrics-strip {
   display: grid;
