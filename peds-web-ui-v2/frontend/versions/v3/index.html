@@ -462,6 +462,13 @@
                   <small data-i18n="optPrivacyDesc">Excludes raw table rows from AI prompts, sending only schema and summary metrics.</small>
                 </span>
               </label>
+              <label class="check-row">
+                <input id="useServerProxyCheck" type="checkbox">
+                <span>
+                  <strong data-i18n="optProxyTitle">Route local/private API via P-XDV server proxy</strong>
+                  <small data-i18n="optProxyDesc">Automatically used when calling HTTP Tailscale/LAN endpoints (e.g. 100.64.x.x:1234) from HTTPS to avoid browser CORS blocks.</small>
+                </span>
+              </label>
             </div>
 
             <div class="action-bar">
@@ -536,7 +543,7 @@
     </form>
   </aside>
 
-  <script src="./v3.js?v=3.3"></script>
+  <script src="./v3.js?v=3.4"></script>
 </body>
 </html>
 

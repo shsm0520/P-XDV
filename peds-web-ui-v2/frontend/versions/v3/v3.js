@@ -35,12 +35,25 @@ const PROVIDERS = {
   }
 };
 
+function isBrowserLoopbackUrl(url) {
+  return /^https?:\/\/(localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1\])(:\d+)?(\/|$)/i.test(String(url || '').trim());
+}
+
 function isLocalHostUrl(url) {
-  return /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?(\/|$)/i.test(String(url || '').trim());
+  return isBrowserLoopbackUrl(url) ||
+    /^https?:\/\/(10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+)(:\d+)?(\/|$)/i.test(String(url || '').trim());
 }
 
 function isTokenOptional(provider, baseUrl = '') {
   return Boolean((PROVIDERS[provider] || PROVIDERS.custom).tokenOptional) || isLocalHostUrl(baseUrl);
+}
+
+function shouldUseServerProxy(url, explicitFlag = false) {
+  const clean = String(url || '').trim();
+  if (!clean || isBrowserLoopbackUrl(clean)) return false;
+  if (explicitFlag) return true;
+  const pageIsHttps = typeof window !== 'undefined' && window.location?.protocol === 'https:';
+  return pageIsHttps && /^http:\/\//i.test(clean);
 }
 
 function extractServerRoot(baseUrl) {
@@ -332,6 +345,9 @@ const I18N = {
     optCodeDesc: 'Generate schema-aware JOIN SQL queries and Python API snippets.',
     optPrivacyTitle: 'Send schema & aggregated summaries only (recommended)',
     optPrivacyDesc: 'Excludes raw table rows from AI prompts, sending only schema and summary metrics.',
+    optProxyTitle: 'Route local/private API via P-XDV server proxy',
+    optProxyDesc: 'Automatically used when calling HTTP Tailscale/LAN endpoints (e.g. 100.64.x.x:1234) from HTTPS to avoid browser CORS blocks.',
+    corsLocalHint: 'Blocked by browser CORS. Enable CORS in LM Studio (or set OLLAMA_ORIGINS=*) and check that the server is running.',
     btnSaveSettings: 'Save Settings',
     btnClearToken: 'Clear / Disconnect',
     savedWithToken: 'Settings saved. AI Assistant tab & Helper Chatbot are now active.',
@@ -548,6 +564,9 @@ const I18N = {
     optCodeDesc: '현재 DB 스키마를 참고해 JOIN SQL 쿼리와 Python API 호출 코드를 생성합니다.',
     optPrivacyTitle: '집계 요약·스키마만 AI에 전달 (권장)',
     optPrivacyDesc: '원본 테이블 행 데이터를 제외하고 스키마, 총합, 패턴 지표만 컨텍스트로 보냅니다.',
+    optProxyTitle: 'P-XDV 서버 프록시로 로컬/내부망 API 호출',
+    optProxyDesc: 'HTTPS 페이지에서 Tailscale·내부망 HTTP 주소(예: 100.64.x.x:1234)를 호출할 때 CORS 차단을 우회합니다.',
+    corsLocalHint: '브라우저 CORS에 의해 차단되었습니다. LM Studio의 Enable CORS(또는 Ollama OLLAMA_ORIGINS=*)를 켜고 서버 실행 상태를 확인하세요.',
     btnSaveSettings: '설정 저장',
     btnClearToken: '초기화 / 연결 해제',
     savedWithToken: '설정이 저장되었습니다. AI 탭과 오른쪽 헬퍼 챗봇이 활성화되었습니다.',
@@ -583,7 +602,7 @@ const I18N = {
       openai: 'OpenAI Chat Completions API를 브라우저에서 직접 호출합니다. 토큰은 백엔드 서버로 전송되지 않습니다.',
       anthropic: 'Anthropic Messages API를 브라우저에서 직접 호출합니다. 토큰은 브라우저에만 보관됩니다.',
       gemini: 'Google Gemini API를 브라우저에서 직접 호출합니다. 모델명은 URL에 자동 조합됩니다.',
-      local: '로컬 LLM 서버(Ollama, LM Studio, vLLM)에 직접 연결합니다. 토큰은 선택이며, Ollama는 OLLAMA_ORIGINS=* 설정 시 브라우저에서 바로 호출됩니다.',
+      local: '로컬 LLM 서버(Ollama, LM Studio, vLLM)에 연결합니다. Tailscale/내부망 HTTP 주소(100.64.x.x 등)는 P-XDV 서버 프록시로 CORS 없이 자동 호출됩니다.',
       custom: 'OpenAI 호환 /v1/chat/completions 엔드포인트(LiteLLM, OpenRouter, vLLM 등)에 연결합니다. 토큰은 선택입니다.'
     }
   }
@@ -632,7 +651,8 @@ const state = {
     persistToken: false,
     enableExplain: true,
     enableCode: true,
-    summaryOnly: true
+    summaryOnly: true,
+    useProxy: false
   },
   token: ''
 };
@@ -822,7 +842,7 @@ function activateTab(tabId, updateHash = true) {
 
   if (tabId === 'setup') {
     if (!state.healthChecked) checkHealth();
-    if ((state.token || isTokenOptional(state.aiConfig.provider, state.aiConfig.baseUrl)) && !state.modelsAutoFetched) {
+    if (isAiConfigured() && !state.modelsAutoFetched) {
       state.modelsAutoFetched = true;
       fetchProviderModels(true);
     }
@@ -975,40 +995,76 @@ async function fetchProviderModels(silent = false) {
     } else {
       // OpenAI, Local API (LM Studio /api/v1/models, Ollama /v1/models & /api/tags, vLLM /v1/models), and custom endpoints
       const candidates = buildModelsCandidateUrls(baseUrl, provider);
-      const headers = token ? { Authorization: `Bearer ${token}` } : {};
+      const useProxyNow = shouldUseServerProxy(baseUrl, $('useServerProxyCheck').checked);
       let matchedPath = '';
+      let viaProxy = false;
       let lastError = null;
 
-      for (const candidateUrl of candidates) {
-        try {
-          const res = await fetch(candidateUrl, { headers, signal: controller.signal });
-          if (res.status === 401 || res.status === 403) {
-            const errData = await res.json().catch(() => ({}));
-            throw Object.assign(
-              new Error(errData.error?.message || `Authentication error (${res.status})`),
-              { fatal: true }
-            );
-          }
-          if (!res.ok) {
-            const errData = await res.json().catch(() => ({}));
-            lastError = new Error(errData.error?.message || `HTTP ${res.status} (${candidateUrl})`);
-            continue;
-          }
-          const data = await res.json().catch(() => null);
-          const parsed = parseModelsPayload(data, provider);
-          if (parsed && parsed.length > 0) {
-            models = parsed;
-            try {
-              matchedPath = new URL(candidateUrl).pathname;
-            } catch {
-              matchedPath = candidateUrl;
+      async function fetchViaServerProxy() {
+        const proxyRes = await api('llm/models', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ candidates, token })
+        }, 12000);
+        const parsed = parseModelsPayload(proxyRes.payload, provider);
+        if (!parsed || !parsed.length) {
+          throw new Error(t('errNoModelsFound'));
+        }
+        models = parsed;
+        matchedPath = proxyRes.path || '';
+        viaProxy = true;
+      }
+
+      if (useProxyNow) {
+        await fetchViaServerProxy();
+      } else {
+        const headers = token ? { Authorization: `Bearer ${token}` } : {};
+        let hitNetworkError = false;
+
+        for (const candidateUrl of candidates) {
+          try {
+            const res = await fetch(candidateUrl, { headers, signal: controller.signal });
+            if (res.status === 401 || res.status === 403) {
+              const errData = await res.json().catch(() => ({}));
+              throw Object.assign(
+                new Error(errData.error?.message || `Authentication error (${res.status})`),
+                { fatal: true }
+              );
             }
+            if (!res.ok) {
+              const errData = await res.json().catch(() => ({}));
+              lastError = new Error(errData.error?.message || `HTTP ${res.status} (${candidateUrl})`);
+              continue;
+            }
+            const data = await res.json().catch(() => null);
+            const parsed = parseModelsPayload(data, provider);
+            if (parsed && parsed.length > 0) {
+              models = parsed;
+              try {
+                matchedPath = new URL(candidateUrl).pathname;
+              } catch {
+                matchedPath = candidateUrl;
+              }
+              break;
+            }
+            lastError = new Error(t('errNoModelsFound'));
+          } catch (err) {
+            if (err.name === 'AbortError' || err.fatal) throw err;
+            lastError = err;
+            // Browser CORS / Mixed-Content / unreachable error: stop spamming remaining paths
+            hitNetworkError = true;
             break;
           }
-          lastError = new Error(t('errNoModelsFound'));
-        } catch (err) {
-          if (err.name === 'AbortError' || err.fatal) throw err;
-          lastError = err;
+        }
+
+        if (!models.length && hitNetworkError) {
+          if (!isBrowserLoopbackUrl(baseUrl)) {
+            // Retry once via P-XDV backend proxy for private/LAN/Tailscale or CORS-restricted hosts
+            await fetchViaServerProxy();
+            $('useServerProxyCheck').checked = true;
+          } else {
+            throw new Error(t('corsLocalHint'));
+          }
         }
       }
 
@@ -1018,8 +1074,11 @@ async function fetchProviderModels(silent = false) {
 
       state.fetchedModels = models;
       renderModelSelect(getSelectedModelValue());
-      const okLabel = matchedPath
-        ? `${t('fetchedModelsOk', models.length)} (${matchedPath})`
+      const suffixParts = [];
+      if (matchedPath) suffixParts.push(matchedPath);
+      if (viaProxy) suffixParts.push('proxy');
+      const okLabel = suffixParts.length
+        ? `${t('fetchedModelsOk', models.length)} (${suffixParts.join(' · ')})`
         : t('fetchedModelsOk', models.length);
       setStatus(statusNode, okLabel, 'ok');
       return;
@@ -1081,6 +1140,7 @@ function applyConfigToForm() {
   $('enableAiExplainCheck').checked = c.enableExplain !== false;
   $('enableAiCodeCheck').checked = c.enableCode !== false;
   $('summaryOnlyPrivacyCheck').checked = c.summaryOnly !== false;
+  $('useServerProxyCheck').checked = Boolean(c.useProxy);
   syncProviderFormUi(providerKey);
   renderModelSelect(c.model || '');
 }
@@ -1180,7 +1240,8 @@ $('aiSettingsForm').addEventListener('submit', e => {
     persistToken: $('persistTokenCheck').checked,
     enableExplain: $('enableAiExplainCheck').checked,
     enableCode: $('enableAiCodeCheck').checked,
-    summaryOnly: $('summaryOnlyPrivacyCheck').checked
+    summaryOnly: $('summaryOnlyPrivacyCheck').checked,
+    useProxy: $('useServerProxyCheck').checked || shouldUseServerProxy(nextBaseUrl, false)
   };
   state.token = nextToken;
 
@@ -2151,23 +2212,49 @@ async function callLlm(systemPrompt, userPrompt, history = []) {
   const headers = { 'Content-Type': 'application/json' };
   if (token) headers.Authorization = `Bearer ${token}`;
 
+  async function postJson(targetUrl, payload) {
+    const useProxy = shouldUseServerProxy(targetUrl, Boolean(state.aiConfig.useProxy));
+    if (useProxy) {
+      return api('llm/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ endpoint: targetUrl, payload, token, provider })
+      }, 65000);
+    }
+    try {
+      const res = await fetch(targetUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.error) {
+        throw new Error(data.error?.message || data.error || `LLM API error (${res.status})`);
+      }
+      return data;
+    } catch (err) {
+      if (err instanceof TypeError && !isBrowserLoopbackUrl(targetUrl)) {
+        return api('llm/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ endpoint: targetUrl, payload, token, provider })
+        }, 65000);
+      }
+      throw err;
+    }
+  }
+
   if (/\/api\/v1\/chat$/i.test(endpoint)) {
     // LM Studio native REST API v1 (/api/v1/chat)
     const historyBlock = cleanHistory.length
       ? cleanHistory.map(m => `${m.role === 'assistant' ? 'Assistant' : 'User'}: ${m.content}`).join('\n\n') + '\n\nUser: ' + userPrompt
       : userPrompt;
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        model,
-        system_prompt: systemPrompt,
-        input: historyBlock,
-        temperature: 0.2
-      })
+    const data = await postJson(endpoint, {
+      model,
+      system_prompt: systemPrompt,
+      input: historyBlock,
+      temperature: 0.2
     });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || data.error) throw new Error(data.error?.message || data.error || `LLM API error (${res.status})`);
     if (Array.isArray(data.output)) {
       return data.output
         .filter(item => item && (item.type === 'message' || typeof item.content === 'string'))
@@ -2180,39 +2267,27 @@ async function callLlm(systemPrompt, userPrompt, history = []) {
 
   if (/\/api\/chat$/i.test(endpoint)) {
     // Ollama native /api/chat
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        model,
-        stream: false,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          ...cleanHistory,
-          { role: 'user', content: userPrompt }
-        ]
-      })
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || data.error) throw new Error(data.error?.message || data.error || `Ollama API error (${res.status})`);
-    return String(data.message?.content || data.choices?.[0]?.message?.content || '').trim();
-  }
-
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
+    const data = await postJson(endpoint, {
       model,
-      temperature: 0.2,
+      stream: false,
       messages: [
         { role: 'system', content: systemPrompt },
         ...cleanHistory,
         { role: 'user', content: userPrompt }
       ]
-    })
+    });
+    return String(data.message?.content || data.choices?.[0]?.message?.content || '').trim();
+  }
+
+  const data = await postJson(endpoint, {
+    model,
+    temperature: 0.2,
+    messages: [
+      { role: 'system', content: systemPrompt },
+      ...cleanHistory,
+      { role: 'user', content: userPrompt }
+    ]
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error?.message || `LLM API error (${res.status})`);
   return data.choices?.[0]?.message?.content?.trim() || '';
 }
 

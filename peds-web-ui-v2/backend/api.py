@@ -1,17 +1,19 @@
 import csv
 import io
+import ipaddress
 import json
 import os
 import re
 import subprocess
-from urllib.request import Request, urlopen
+from urllib.parse import urlparse
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 from urllib.error import HTTPError, URLError
 
 import psycopg
 from psycopg import sql
 from fastapi import FastAPI, HTTPException, Body
 from pydantic import BaseModel, Field
-from typing import Literal
+from typing import Any, Literal
 
 app = FastAPI()
 worker = FastAPI()
@@ -226,6 +228,137 @@ def proxy(job: Job):
         raise HTTPException(e.code, json.loads(e.read()).get("detail") if e.code == 400 else "Worker busy or unavailable.")
     except (URLError, TimeoutError):
         raise HTTPException(503, "Worker unavailable or timed out.")
+
+
+BLOCKED_PROXY_HOSTS = {
+    "localhost", "localhost.localdomain", "db", "worker", "backend", "frontend",
+    "metadata.google.internal", "metadata",
+}
+LLM_PROXY_MAX_BYTES = 2_000_000
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise HTTPError(req.full_url, code, "Redirects are disabled for LLM proxy.", headers, fp)
+
+
+_llm_opener = build_opener(_NoRedirect)
+
+
+def _validate_llm_url(raw_url: str) -> str:
+    url = (raw_url or "").strip()
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise HTTPException(400, "Invalid LLM endpoint URL.")
+    host = parsed.hostname.lower().strip(".")
+    if host in BLOCKED_PROXY_HOSTS:
+        raise HTTPException(400, f"Host '{host}' cannot be accessed through the P-XDV server proxy.")
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast:
+            raise HTTPException(400, f"IP '{host}' is blocked by the P-XDV server proxy.")
+    except ValueError:
+        pass
+    return url
+
+
+def _extract_upstream_error(raw: bytes, fallback: str) -> str:
+    try:
+        data = json.loads(raw.decode("utf-8", errors="replace"))
+        if isinstance(data, dict):
+            err = data.get("error")
+            if isinstance(err, dict) and err.get("message"):
+                return str(err["message"])
+            if isinstance(err, str) and err:
+                return err
+            if data.get("detail"):
+                return str(data["detail"])
+    except Exception:
+        pass
+    return fallback
+
+
+class LlmModelsReq(BaseModel):
+    candidates: list[str] = Field(min_length=1, max_length=8)
+    token: str = ""
+
+
+class LlmChatReq(BaseModel):
+    endpoint: str
+    payload: dict[str, Any]
+    token: str = ""
+    provider: str = "local"
+
+
+@app.post("/llm/models")
+def proxy_llm_models(body: LlmModelsReq):
+    headers = {"Accept": "application/json"}
+    token = body.token.strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
+    last_error = "No compatible models endpoint found."
+    for raw_url in body.candidates:
+        url = _validate_llm_url(raw_url)
+        req = Request(url, headers=headers, method="GET")
+        try:
+            with _llm_opener.open(req, timeout=6) as res:
+                raw = res.read(LLM_PROXY_MAX_BYTES)
+                data = json.loads(raw.decode("utf-8", errors="replace"))
+                if isinstance(data, dict) and data.get("error"):
+                    last_error = _extract_upstream_error(raw, "Endpoint returned an error payload.")
+                    continue
+                items = (
+                    data.get("data") if isinstance(data, dict) and isinstance(data.get("data"), list)
+                    else data.get("models") if isinstance(data, dict) and isinstance(data.get("models"), list)
+                    else data if isinstance(data, list)
+                    else None
+                )
+                if items:
+                    return {"url": url, "path": urlparse(url).path, "payload": data}
+                last_error = f"Empty model list from {urlparse(url).path}"
+        except HTTPError as e:
+            err_body = e.read(65536)
+            msg = _extract_upstream_error(err_body, f"HTTP {e.code} from {urlparse(url).path}")
+            if e.code in (401, 403):
+                raise HTTPException(e.code, msg)
+            last_error = msg
+        except (URLError, TimeoutError, OSError) as e:
+            reason = getattr(e, "reason", str(e))
+            raise HTTPException(502, f"P-XDV server cannot reach {url}: {reason}")
+        except (ValueError, UnicodeDecodeError):
+            last_error = f"Non-JSON response from {urlparse(url).path}"
+
+    raise HTTPException(502, last_error)
+
+
+@app.post("/llm/chat")
+def proxy_llm_chat(body: LlmChatReq):
+    url = _validate_llm_url(body.endpoint)
+    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    token = body.token.strip()
+    if token:
+        if body.provider == "anthropic":
+            headers["x-api-key"] = token
+            headers["anthropic-version"] = "2023-06-01"
+        else:
+            headers["Authorization"] = f"Bearer {token}"
+
+    encoded = json.dumps(body.payload).encode("utf-8")
+    req = Request(url, data=encoded, headers=headers, method="POST")
+    try:
+        with _llm_opener.open(req, timeout=60) as res:
+            raw = res.read(LLM_PROXY_MAX_BYTES)
+            return json.loads(raw.decode("utf-8", errors="replace"))
+    except HTTPError as e:
+        err_body = e.read(65536)
+        msg = _extract_upstream_error(err_body, f"Upstream LLM HTTP {e.code}")
+        raise HTTPException(e.code if 400 <= e.code < 600 else 502, msg)
+    except (URLError, TimeoutError, OSError) as e:
+        reason = getattr(e, "reason", str(e))
+        raise HTTPException(502, f"P-XDV server cannot reach {url}: {reason}")
+    except (ValueError, UnicodeDecodeError):
+        raise HTTPException(502, "Upstream LLM returned invalid JSON.")
 
 
 @worker.post("/run")
