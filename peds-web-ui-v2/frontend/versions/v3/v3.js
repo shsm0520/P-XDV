@@ -43,17 +43,113 @@ function isTokenOptional(provider, baseUrl = '') {
   return Boolean((PROVIDERS[provider] || PROVIDERS.custom).tokenOptional) || isLocalHostUrl(baseUrl);
 }
 
-function normalizeOpenAiModelsUrl(baseUrl, provider) {
+function extractServerRoot(baseUrl) {
   const clean = String(baseUrl || '').trim().replace(/\/+$/, '');
-  if (/\/chat\/completions$/i.test(clean)) return clean.replace(/\/chat\/completions$/i, '/models');
-  if (/\/models$/i.test(clean)) return clean;
-  if (/\/v1$/i.test(clean)) return `${clean}/models`;
-  return provider === 'local' ? `${clean}/v1/models` : `${clean}/models`;
+  return clean.replace(
+    /(\/api\/v[01]\/(chat\/completions|chat|models|tags)|\/api\/(chat\/completions|chat|generate|models|tags)|\/v1\/(chat\/completions|responses|messages|models)|\/chat\/completions|\/models|\/tags|\/api\/v[01]|\/api|\/v1)$/i,
+    ''
+  );
+}
+
+function buildModelsCandidateUrls(baseUrl, provider) {
+  const clean = String(baseUrl || '').trim().replace(/\/+$/, '');
+  if (!clean) return [];
+
+  if (provider === 'openai') {
+    if (/\/chat\/completions$/i.test(clean)) return [clean.replace(/\/chat\/completions$/i, '/models')];
+    if (/\/models$/i.test(clean)) return [clean];
+    return [`${clean}/models`];
+  }
+
+  const root = extractServerRoot(clean) || clean;
+  const list = [];
+  const add = u => {
+    const norm = String(u || '').replace(/\/+$/, '');
+    if (norm && !list.includes(norm)) list.push(norm);
+  };
+
+  if (/\/(models|tags)$/i.test(clean)) add(clean);
+  if (/\/chat\/completions$/i.test(clean)) add(clean.replace(/\/chat\/completions$/i, '/models'));
+
+  if (/\/api\/v1(\/|$)/i.test(clean)) {
+    add(`${root}/api/v1/models`);
+    add(`${root}/v1/models`);
+    add(`${root}/api/v0/models`);
+    add(`${root}/api/tags`);
+    add(`${root}/api/models`);
+  } else if (/\/api(\/|$)/i.test(clean)) {
+    add(`${root}/api/v1/models`);
+    add(`${root}/api/tags`);
+    add(`${root}/api/models`);
+    add(`${root}/v1/models`);
+  } else if (/:1234(\/|$)/.test(root)) {
+    // LM Studio default port: native /api/v1/models + OpenAI /v1/models
+    add(`${root}/api/v1/models`);
+    add(`${root}/v1/models`);
+    add(`${root}/api/v0/models`);
+    add(`${root}/api/tags`);
+    add(`${root}/api/models`);
+  } else if (/:11434(\/|$)/.test(root)) {
+    // Ollama default port: OpenAI /v1/models + native /api/tags
+    add(`${root}/v1/models`);
+    add(`${root}/api/tags`);
+    add(`${root}/api/v1/models`);
+    add(`${root}/api/models`);
+  } else {
+    add(`${root}/v1/models`);
+    add(`${root}/api/v1/models`);
+    add(`${root}/api/v0/models`);
+    add(`${root}/api/tags`);
+    add(`${root}/api/models`);
+  }
+
+  return list;
+}
+
+function parseModelsPayload(data, provider) {
+  if (!data || typeof data !== 'object' || data.error) return null;
+  const rawArr = Array.isArray(data.data)
+    ? data.data
+    : (Array.isArray(data.models) ? data.models : (Array.isArray(data) ? data : null));
+  if (!rawArr) return null;
+
+  const map = new Map();
+  for (const item of rawArr) {
+    if (typeof item === 'string') {
+      const id = item.trim();
+      if (id && !map.has(id)) map.set(id, { id, label: id });
+      continue;
+    }
+    if (!item || typeof item !== 'object') continue;
+    if (String(item.type || '').toLowerCase() === 'embedding') continue;
+    const id = String(item.key || item.id || item.name || item.model || '').trim();
+    if (!id || map.has(id)) continue;
+    const display = String(item.display_name || item.displayName || '').trim();
+    const label = display && display !== id ? `${display} (${id})` : id;
+    map.set(id, { id, label });
+  }
+
+  let list = [...map.values()];
+  if (provider === 'openai') {
+    const filtered = list.filter(m => !/(whisper|tts-|dall-e|embedding|moderation|babbage|davinci|realtime|audio|transcribe)/i.test(m.id));
+    if (filtered.length > 0) list = filtered;
+    list.sort((a, b) => {
+      const rank = s => (/^(gpt-5|gpt-4\.1|gpt-4o|o4|o3|o1)/i.test(s) ? 0 : /^gpt-/i.test(s) ? 1 : 2);
+      return rank(a.id) - rank(b.id) || a.id.localeCompare(b.id);
+    });
+  } else {
+    list.sort((a, b) => a.id.localeCompare(b.id));
+  }
+  return list;
 }
 
 function normalizeOpenAiChatUrl(baseUrl, provider) {
   const clean = String(baseUrl || '').trim().replace(/\/+$/, '');
-  if (/\/chat\/completions$/i.test(clean)) return clean;
+  if (/\/(chat\/completions|api\/v1\/chat|api\/chat)$/i.test(clean)) return clean;
+  if (/\/(api\/v[01]\/models|v1\/models|api\/tags|api\/models)$/i.test(clean)) {
+    const root = extractServerRoot(clean) || clean;
+    return `${root}/v1/chat/completions`;
+  }
   if (/\/v1$/i.test(clean)) return `${clean}/chat/completions`;
   if (provider === 'local' && !/\/v1\//i.test(clean)) return `${clean}/v1/chat/completions`;
   return clean;
@@ -877,27 +973,56 @@ async function fetchProviderModels(silent = false) {
         }))
         .filter(m => m.id);
     } else {
-      // OpenAI, Local API (Ollama / LM Studio / vLLM), and OpenAI-compatible custom endpoints
-      const modelsUrl = normalizeOpenAiModelsUrl(baseUrl, provider);
+      // OpenAI, Local API (LM Studio /api/v1/models, Ollama /v1/models & /api/tags, vLLM /v1/models), and custom endpoints
+      const candidates = buildModelsCandidateUrls(baseUrl, provider);
       const headers = token ? { Authorization: `Bearer ${token}` } : {};
-      const res = await fetch(modelsUrl, { headers, signal: controller.signal });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error?.message || `API error (${res.status})`);
-      const rawList = Array.isArray(data.data)
-        ? data.data.map(m => m.id)
-        : (Array.isArray(data.models) ? data.models.map(m => m.id || m.name) : []);
-      let ids = [...new Set(rawList.filter(Boolean))];
-      if (provider === 'openai') {
-        const filtered = ids.filter(id => !/(whisper|tts-|dall-e|embedding|moderation|babbage|davinci|realtime|audio|transcribe)/i.test(id));
-        if (filtered.length > 0) ids = filtered;
-        ids.sort((a, b) => {
-          const rank = s => (/^(gpt-5|gpt-4\.1|gpt-4o|o4|o3|o1)/i.test(s) ? 0 : /^gpt-/i.test(s) ? 1 : 2);
-          return rank(a) - rank(b) || a.localeCompare(b);
-        });
-      } else {
-        ids.sort((a, b) => a.localeCompare(b));
+      let matchedPath = '';
+      let lastError = null;
+
+      for (const candidateUrl of candidates) {
+        try {
+          const res = await fetch(candidateUrl, { headers, signal: controller.signal });
+          if (res.status === 401 || res.status === 403) {
+            const errData = await res.json().catch(() => ({}));
+            throw Object.assign(
+              new Error(errData.error?.message || `Authentication error (${res.status})`),
+              { fatal: true }
+            );
+          }
+          if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            lastError = new Error(errData.error?.message || `HTTP ${res.status} (${candidateUrl})`);
+            continue;
+          }
+          const data = await res.json().catch(() => null);
+          const parsed = parseModelsPayload(data, provider);
+          if (parsed && parsed.length > 0) {
+            models = parsed;
+            try {
+              matchedPath = new URL(candidateUrl).pathname;
+            } catch {
+              matchedPath = candidateUrl;
+            }
+            break;
+          }
+          lastError = new Error(t('errNoModelsFound'));
+        } catch (err) {
+          if (err.name === 'AbortError' || err.fatal) throw err;
+          lastError = err;
+        }
       }
-      models = ids.map(id => ({ id, label: id }));
+
+      if (!models.length) {
+        throw lastError || new Error(t('errNoModelsFound'));
+      }
+
+      state.fetchedModels = models;
+      renderModelSelect(getSelectedModelValue());
+      const okLabel = matchedPath
+        ? `${t('fetchedModelsOk', models.length)} (${matchedPath})`
+        : t('fetchedModelsOk', models.length);
+      setStatus(statusNode, okLabel, 'ok');
+      return;
     }
 
     if (!models.length) {
@@ -2025,6 +2150,53 @@ async function callLlm(systemPrompt, userPrompt, history = []) {
   );
   const headers = { 'Content-Type': 'application/json' };
   if (token) headers.Authorization = `Bearer ${token}`;
+
+  if (/\/api\/v1\/chat$/i.test(endpoint)) {
+    // LM Studio native REST API v1 (/api/v1/chat)
+    const historyBlock = cleanHistory.length
+      ? cleanHistory.map(m => `${m.role === 'assistant' ? 'Assistant' : 'User'}: ${m.content}`).join('\n\n') + '\n\nUser: ' + userPrompt
+      : userPrompt;
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model,
+        system_prompt: systemPrompt,
+        input: historyBlock,
+        temperature: 0.2
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.error) throw new Error(data.error?.message || data.error || `LLM API error (${res.status})`);
+    if (Array.isArray(data.output)) {
+      return data.output
+        .filter(item => item && (item.type === 'message' || typeof item.content === 'string'))
+        .map(item => (typeof item.content === 'string' ? item.content : ''))
+        .join('\n')
+        .trim();
+    }
+    return String(data.output || data.response || data.message?.content || data.choices?.[0]?.message?.content || '').trim();
+  }
+
+  if (/\/api\/chat$/i.test(endpoint)) {
+    // Ollama native /api/chat
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model,
+        stream: false,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          ...cleanHistory,
+          { role: 'user', content: userPrompt }
+        ]
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.error) throw new Error(data.error?.message || data.error || `Ollama API error (${res.status})`);
+    return String(data.message?.content || data.choices?.[0]?.message?.content || '').trim();
+  }
 
   const res = await fetch(endpoint, {
     method: 'POST',
