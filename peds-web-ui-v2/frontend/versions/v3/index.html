@@ -201,30 +201,40 @@
 
         <div class="chart-section">
           <div class="surface-head">
-            <h3 data-i18n="chartTitle">Attribute IG &amp; Price Contribution</h3>
-            <div class="range-controls">
-              <label>
-                <span data-i18n="labelRowRange">Row Range</span>
-                <input id="chartStartRange" type="number" min="1" value="1">
-                <span>~</span>
-                <input id="chartEndRange" type="number" min="1" value="1">
-              </label>
-              <button id="applyChartRangeBtn" type="button" class="btn subtle" data-i18n="btnApply">Apply</button>
+            <div>
+              <h3 data-i18n="chartTitle">Attribute IG &amp; Price Contribution</h3>
+              <p class="sub-note" data-i18n="chartSubtitle">Switch between Price and IG so scales stay clear, and click legend chips to filter attributes.</p>
+            </div>
+            <div class="chart-toolbar">
+              <div class="metric-switch" role="group" aria-label="Chart Metric">
+                <button id="chartMetricPriceBtn" type="button" class="metric-switch-btn active" data-chart-metric="price" data-i18n="chartMetricPrice">Price</button>
+                <button id="chartMetricIgBtn" type="button" class="metric-switch-btn" data-chart-metric="ig" data-i18n="chartMetricIg">IG</button>
+              </div>
+              <div class="range-controls">
+                <label>
+                  <span data-i18n="labelRowRange">Rows</span>
+                  <input id="chartStartRange" type="number" min="1" value="1">
+                  <span>~</span>
+                  <input id="chartEndRange" type="number" min="1" value="1">
+                </label>
+                <button id="applyChartRangeBtn" type="button" class="btn subtle" data-i18n="btnApply">Apply</button>
+              </div>
             </div>
           </div>
-          <div id="chartAttrCheckboxes" class="checkbox-strip"></div>
-          <div id="valuationChart" class="bar-chart"></div>
+          <div id="chartAttrCheckboxes" class="legend-strip"></div>
+          <div id="chartSummary" class="contrib-summary"></div>
+          <div id="valuationChart" class="contrib-list"></div>
         </div>
       </article>
     </section>
 
-    <!-- TAB 3: Pattern Explanations -->
+    <!-- TAB 3: Pattern Explanations (Master-Detail Split View) -->
     <section id="panel-explanations" class="tab-panel" role="tabpanel" aria-labelledby="tab-explanations" hidden>
       <div class="panel-head">
         <div>
           <h2 data-i18n="explTitle">Top-K Price Pattern Explanations</h2>
           <p class="panel-desc" data-i18n="explDesc">
-            Run IGEXPL TOP K OF (...) to surface high-impact patterns along with average price, global average comparison, price ratio, and discount metrics.
+            Run IGEXPL TOP K OF (...) to inspect top patterns on the left and read full explanation details on the right.
           </p>
         </div>
         <button id="sendAllToAiBtn" type="button" class="btn teal-ghost" data-i18n="btnSummarizeAi" hidden>Summarize with AI →</button>
@@ -246,18 +256,39 @@
         </div>
       </article>
 
-      <article id="explainResultCard" class="surface" hidden>
-        <div class="surface-head">
-          <h3 data-i18n="explResultTitle">Generated Pattern Explanations</h3>
-          <span id="explainResultMeta" class="badge neutral"></span>
-        </div>
-        <div id="explainPrivacyBox" class="privacy-banner" hidden data-i18n="sellerHiddenBanner"></div>
-        <div id="explainWarningBox" class="warning-banner" hidden></div>
-        <div id="explainTableWrap" class="table-wrap"></div>
-      </article>
+      <div id="explainResultCard" class="explain-split" hidden>
+        <article class="surface explain-list-card">
+          <div class="surface-head">
+            <h3 data-i18n="explResultTitle">Patterns</h3>
+            <span id="explainResultMeta" class="badge neutral"></span>
+          </div>
+          <div id="explainPrivacyBox" class="privacy-banner" hidden data-i18n="sellerHiddenBanner"></div>
+          <div id="explainWarningBox" class="warning-banner" hidden></div>
+          <div id="explainTableWrap" class="table-wrap explain-table-wrap"></div>
+        </article>
+
+        <aside id="explainDetailPane" class="surface explain-detail-card" aria-live="polite">
+          <div class="surface-head">
+            <h3 id="explainDetailTitle" data-i18n="explDetailTitle">Pattern Explanation</h3>
+            <div class="panel-actions">
+              <button id="explPrevBtn" type="button" class="btn xs subtle" aria-label="Previous pattern">←</button>
+              <button id="explNextBtn" type="button" class="btn xs subtle" aria-label="Next pattern">→</button>
+            </div>
+          </div>
+
+          <div id="explainDetailMetrics" class="detail-metrics"></div>
+          <div id="explainDetailTags" class="detail-tags"></div>
+          <div id="explainDetailText" class="detail-prose" data-i18n="explSelectPrompt">Select a pattern on the left to inspect its explanation.</div>
+
+          <div class="action-bar" id="explainDetailActions" hidden>
+            <button id="explAskHelperBtn" type="button" class="btn teal-ghost" data-i18n="btnAskHelper">Ask Helper Chatbot →</button>
+            <button id="explOpenAiTabBtn" type="button" class="btn subtle" data-i18n="btnExplainRowAi">Open in AI Tab</button>
+          </div>
+        </aside>
+      </div>
     </section>
 
-    <!-- TAB 4: AI Assistant (shown only when AI token is configured) -->
+    <!-- TAB 4: AI Assistant (shown only when AI is configured) -->
     <section id="panel-ai" class="tab-panel" role="tabpanel" aria-labelledby="tab-ai" hidden>
       <div class="panel-head">
         <div>
@@ -266,7 +297,7 @@
             Generate natural-language explanations grounded in your valuation and pattern metrics, or generate SQL and Python snippets tailored to your current database schema.
           </p>
         </div>
-        <button id="openSetupFromAiBtn" type="button" class="btn subtle" data-i18n="btnAiSettings">Token Settings</button>
+        <button id="openSetupFromAiBtn" type="button" class="btn subtle" data-i18n="btnAiSettings">AI Settings</button>
       </div>
 
       <div class="subtab-bar" role="tablist" aria-label="AI Mode">
@@ -340,13 +371,13 @@
       </div>
     </section>
 
-    <!-- TAB 5: Setup (AI Token & Engine Status) -->
+    <!-- TAB 5: Setup (Cloud / Local AI API & Engine Status) -->
     <section id="panel-setup" class="tab-panel" role="tabpanel" aria-labelledby="tab-setup" hidden>
       <div class="panel-head">
         <div>
-          <h2 data-i18n="setupTitle">Setup &amp; AI Token</h2>
+          <h2 data-i18n="setupTitle">Setup &amp; AI Connection</h2>
           <p class="panel-desc" data-i18n="setupDesc">
-            Configure an AI API token to unlock the AI Assistant tab (explanation &amp; code generation). Core valuation and pattern analysis work without a token.
+            Configure a Cloud AI API token or a Local API (Ollama, LM Studio, vLLM) to unlock the AI Assistant tab and Helper Chatbot. Core valuation works without AI.
           </p>
         </div>
       </div>
@@ -354,7 +385,7 @@
       <div class="split-grid">
         <article class="surface">
           <div class="surface-head">
-            <h3 data-i18n="tokenCardTitle">AI Integration Token</h3>
+            <h3 data-i18n="tokenCardTitle">AI API Configuration</h3>
             <span id="setupTokenBadge" class="badge neutral">Not configured</span>
           </div>
 
@@ -365,12 +396,27 @@
                 <option value="openai">OpenAI</option>
                 <option value="anthropic">Anthropic (Claude)</option>
                 <option value="gemini">Google Gemini</option>
+                <option value="local" data-i18n="providerLocal">Local API (Ollama / LM Studio / vLLM)</option>
                 <option value="custom" data-i18n="providerCustom">OpenAI-Compatible Custom</option>
               </select>
             </div>
 
             <div class="field">
-              <label for="aiToken" data-i18n="labelToken">API Token (Key)</label>
+              <label for="aiBaseUrl" data-i18n="labelBaseUrl">API Endpoint URL</label>
+              <input id="aiBaseUrl" type="url" placeholder="https://api.openai.com/v1/chat/completions" spellcheck="false">
+              <div id="localEndpointPresets" class="preset-row compact-presets" hidden>
+                <button type="button" class="preset-chip" data-local-url="http://localhost:11434/v1/chat/completions">Ollama (:11434)</button>
+                <button type="button" class="preset-chip" data-local-url="http://localhost:1234/v1/chat/completions">LM Studio (:1234)</button>
+                <button type="button" class="preset-chip" data-local-url="http://localhost:8000/v1/chat/completions">vLLM (:8000)</button>
+              </div>
+              <span class="field-hint" id="providerHint"></span>
+            </div>
+
+            <div class="field">
+              <label for="aiToken">
+                <span data-i18n="labelToken">API Token (Key)</span>
+                <span id="tokenOptionalBadge" class="field-tag" hidden data-i18n="tokenOptionalTag">Optional for Local API</span>
+              </label>
               <div class="token-input-group">
                 <input id="aiToken" type="password" data-i18n-placeholder="tokenPlaceholder" placeholder="Enter sk-... or provider API key" autocomplete="new-password" spellcheck="false">
                 <button id="toggleTokenVisibilityBtn" type="button" class="btn ghost" data-i18n="btnShow">Show</button>
@@ -383,14 +429,8 @@
                 <select id="aiModelSelect" aria-label="Model list"></select>
                 <button id="fetchModelsBtn" type="button" class="btn subtle" data-i18n="btnFetchModels">Fetch Models</button>
               </div>
-              <input id="aiModel" type="text" data-i18n-placeholder="modelManualPlaceholder" placeholder="Or enter model ID manually (e.g. gpt-4o-mini)" spellcheck="false">
+              <input id="aiModel" type="text" data-i18n-placeholder="modelManualPlaceholder" placeholder="Enter model ID manually" spellcheck="false" hidden>
               <span id="modelFetchStatus" class="inline-status" role="status" aria-live="polite"></span>
-            </div>
-
-            <div class="field">
-              <label for="aiBaseUrl" data-i18n="labelBaseUrl">API Endpoint URL</label>
-              <input id="aiBaseUrl" type="url" placeholder="https://api.openai.com/v1/chat/completions" spellcheck="false">
-              <span class="field-hint" id="providerHint"></span>
             </div>
 
             <div class="option-list">
@@ -426,7 +466,7 @@
 
             <div class="action-bar">
               <button id="saveAiSettingsBtn" type="submit" class="btn primary" data-i18n="btnSaveSettings">Save Settings</button>
-              <button id="clearAiTokenBtn" type="button" class="btn danger-ghost" data-i18n="btnClearToken">Clear Token</button>
+              <button id="clearAiTokenBtn" type="button" class="btn danger-ghost" data-i18n="btnClearToken">Clear / Disconnect</button>
               <span id="setupSaveStatus" class="inline-status" role="status" aria-live="polite"></span>
             </div>
           </form>
@@ -456,11 +496,11 @@
           <div class="divider"></div>
 
           <div class="guide-box">
-            <h4 data-i18n="guideTitle">How AI Tab Works</h4>
+            <h4 data-i18n="guideTitle">How AI &amp; Local API Work</h4>
             <ol>
-              <li data-i18n="guideStep1">Without a token, the AI Assistant tab stays hidden and all core P-XDV features work normally.</li>
-              <li data-i18n="guideStep2">Once you save an API token here, the AI Assistant tab automatically appears in the top bar.</li>
-              <li data-i18n="guideStep3">Clearing the token removes it from browser storage and hides the AI Assistant tab again.</li>
+              <li data-i18n="guideStep1">Without AI configured, the AI tab and Helper Chatbot stay hidden and core P-XDV features work normally.</li>
+              <li data-i18n="guideStep2">Save a Cloud API token or a Local API endpoint (no token needed for Ollama/LM Studio) to enable AI Assistant and the right-side Helper Chatbot.</li>
+              <li data-i18n="guideStep3">Click Clear / Disconnect anytime to remove saved credentials and hide AI features again.</li>
             </ol>
           </div>
         </article>
@@ -468,6 +508,35 @@
     </section>
   </main>
 
+  <!-- Floating Right-Side Helper Chatbot Overlay -->
+  <button id="helperFab" type="button" class="helper-fab" aria-haspopup="dialog" aria-controls="helperDrawer" aria-expanded="false" hidden>
+    <span class="helper-fab-dot"></span>
+    <span data-i18n="helperFabLabel">AI Helper</span>
+  </button>
+
+  <aside id="helperDrawer" class="helper-drawer" role="dialog" aria-label="AI Helper Chatbot" hidden>
+    <div class="helper-head">
+      <div>
+        <h3 data-i18n="helperTitle">P-XDV Helper</h3>
+        <span id="helperModelMeta" class="helper-sub">Ready</span>
+      </div>
+      <div class="panel-actions">
+        <button id="helperClearBtn" type="button" class="btn xs ghost" data-i18n="helperClear">Clear</button>
+        <button id="helperCloseBtn" type="button" class="btn xs subtle" aria-label="Close helper">✕</button>
+      </div>
+    </div>
+
+    <div id="helperQuickRow" class="helper-quick-row"></div>
+
+    <div id="helperMessages" class="helper-messages" aria-live="polite"></div>
+
+    <form id="helperForm" class="helper-input-bar">
+      <textarea id="helperInput" rows="2" data-i18n-placeholder="helperPlaceholder" placeholder="Ask about prices, patterns, or SQL… (Enter to send)"></textarea>
+      <button id="helperSendBtn" type="submit" class="btn primary" data-i18n="helperSend">Send</button>
+    </form>
+  </aside>
+
   <script src="./v3.js"></script>
 </body>
 </html>
+
